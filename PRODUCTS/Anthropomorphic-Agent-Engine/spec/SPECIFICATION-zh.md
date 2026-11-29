@@ -1,7 +1,7 @@
 # Anthropomorphic Agent Engine（AAE）规范（Specification）
 
-> **文档信息**：版本 1.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
-> **编制依据**：引擎数据契约（`docs/agent-standard.md`）与验收方法学（`docs/EVALUATION.md`），二者属实现层文档，不在本公开仓库。
+> **文档信息**：版本 1.0.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
+> **编制依据**：引擎数据契约（`docs/agent-standard.md`，AAES-2026-001 v1.0.0）与验收方法学（`docs/EVALUATION.md`），二者属实现层文档，不在本公开仓库。
 >
 > **本规范只描述接口契约面**：输入契约、状态契约、引擎入口、审计契约与确定性前提。动力学系数、调参依据与源码级标识符属保密交付物，本规范不予描述——规范回答"必须做到什么"，不回答"我们怎么调的"。
 >
@@ -114,28 +114,34 @@
 
 ### 4.1 快照顶层键集 **[共用]**
 
-符合规范的实现 **MUST** 使 `snapshot()` 返回以下键集。键数与键名均为强约束，**MUST NOT** 增删顶层键而不提升主版本号。
+符合规范的实现 **MUST** 使默认配置的 `snapshot()` 返回以下键集。默认配置的键数与键名均为强约束，**MUST NOT** 增删顶层键而不提升主版本号。显式启用的独立扩展配置 **MUST** 只能使用 §4.10 / §4.11 定义的扩展键，且 **MUST NOT** 改变默认配置。
 
-**[主]**（23 键）：
+**[主]**（30 键）：
 
 ```
 fluid, mood, self_esteem, energy, fatigue, excitation, max_trust,
 suppression_load, denial_load, rationalization_load, latent_pressure,
-cognitive_dissonance, sleep_debt, arousal_recent, trauma, memory_count,
-expected_count, last_perceived, llm_call_count, llm_failed_count,
-total_prompt_tokens, total_completion_tokens, total_tokens
+cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity,
+psy_dilation, suppression_burst_cd, avalanche_cd, denial_burst_cd,
+fluid_target, arousal_recent, trauma, memory_count, expected_count,
+last_perceived, llm_call_count, llm_failed_count, total_prompt_tokens,
+total_completion_tokens, total_tokens
 ```
 
-**[未]**（15 键）：
+**[未]**（19 键）：
 
 ```
 fluid, mood, self_esteem, energy, fatigue, excitation, max_trust,
-latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent,
+latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base,
+dynamic_viscosity, psy_dilation, fluid_target, arousal_recent,
 memory_count, expected_count, last_perceived, protective
 ```
 
-- **[主]** 独有：`suppression_load` / `denial_load` / `rationalization_load`（防御机制仓）、`trauma`（创伤节点）、5 个 `llm_*` / `total_*` 计量字段
+- **[主]** 独有：`suppression_load` / `denial_load` / `rationalization_load`（防御机制仓）、三个 `*_burst_cd` 冷却计时（门控压抑反弹 / 隐压雪崩 / 否认破裂）、`trauma`（创伤节点）、5 个 `llm_*` / `total_*` 计量字段
 - **[未]** 独有：`protective`（合规保护报告，见 §4.6）
+- **两变体共有**：`time_compress_base`（时间压缩基量）、`dynamic_viscosity` / `psy_dilation`（心理时间步长的分母与分子）、`fluid_target`（情绪收敛靶标）
+
+> **为何新增这些键**：它们都是驱动动力学的量——直接影响演化路径，却不在旧版快照中。规范 §4.9 要求驱动量不得是不可观测的隐藏变量，故 1.0.0 将其纳入。新增量 **MUST** 进入 §6.3 的 delta 覆盖。
 
 机器可读定义：[`schema/snapshot.schema.json`](./schema/snapshot.schema.json)
 
@@ -223,8 +229,12 @@ memory_count, expected_count, last_perceived, protective
 | `cognitive_dissonance` | [0, 1] | 0.0 | 信念-行为冲突 |
 | `sleep_debt` | [0, 1] | 0.0 | 累积睡眠亏欠 |
 | `arousal_recent` | [0, 1] | 0.0 | 近期事件唤醒的慢记忆；驱动心境松弛速率 |
+| `time_compress_base` | [0, 1] | 1.0 | 时间压缩基量；随连续结算衰减，决定单步有效时长 |
+| `dynamic_viscosity` | [1, ∞) | 1.0 | 心理黏度；心理时间步长的分母 |
+| `psy_dilation` | [0, 1] | 0.0 | 心理时间膨胀；步长的分子项 |
+| `fluid_target` | 见 §4.10 | 随基线 | 情绪收敛靶标（8 维对象，非标量） |
 
-仅 **[主]**：`suppression_load` / `denial_load` / `rationalization_load`，各 `[0, ∞)`，初始 0.0。
+仅 **[主]**：`suppression_load` / `denial_load` / `rationalization_load`，各 `[0, ∞)`，初始 0.0；`suppression_burst_cd` / `avalanche_cd` / `denial_burst_cd`，各 `[0, ∞)`（秒），初始 0.0，为对应爆发机制的冷却门控。
 
 ### 4.8 预期事件 **[共用]**
 
@@ -232,7 +242,48 @@ memory_count, expected_count, last_perceived, protective
 
 ### 4.9 快照的审计要求 **[共用]**
 
-`snapshot()` 暴露的每个状态量 **MUST** 出现在 §6.3 的 delta 覆盖范围内，或明确声明为纯输出量。驱动动力学的量（如 `arousal_recent`）**MUST NOT** 是不可观测的隐藏变量——否则证据链断裂。
+`snapshot()` 暴露的每个状态量 **MUST** 出现在 §6.3 的 delta 覆盖范围内，或明确声明为纯输出量。驱动动力学的量（如 `arousal_recent`、`time_compress_base`、`dynamic_viscosity`）**MUST NOT** 是不可观测的隐藏变量——否则证据链断裂。
+
+实现 **MUST NOT** 保留不参与动力学的状态字段：只写不读或声明后零引用的字段只会误导审计读者。
+
+### 4.10 AAE-A 自适应人格基线扩展配置 **[主 · 可选]**
+
+调用方以 `baseline_adaptation=True` 显式启用时，主引擎进入独立扩展配置。默认值为 `False`；未显式启用时 **MUST** 使用 §4.1 的 30 键默认配置，且 `fluid_baseline` **MUST** 保持出厂值。
+
+扩展配置的 `snapshot()` **MUST** 在默认 30 键之外恰好增加：
+
+| 键 | 类型 | 语义 |
+|---|---|---|
+| `baseline_adaptation` | bool | 恒为 `True`，标识当前为扩展配置 |
+| `fluid_baseline` | object | 当前 8 维人格基线；各维度为数值并受实现侧硬边界约束 |
+
+因此扩展配置为 **32 键**。该配置与默认配置由调用方显式协商，消费者 **MUST NOT** 把两种配置的键集混作同一契约。扩展配置仅属于主引擎，未成年变体 **MUST NOT** 暴露该开关或扩展键。
+
+`fluid_baseline` 是驱动后续状态演化的量，其终值与变化 **MUST** 分别进入 §6.4 审计摘要和 §6.3 delta。出厂锚点 **MUST** 在初始化时冻结。
+
+### 4.11 Feature 扩展模块接入 **[共用 · 可选]**
+
+内核默认键集只覆盖原生状态。接入方另行提供的扩展模块——`identity`（身份）、`goal`（目标）、`bias`（偏见）、`value`（价值）、`world`（世界模型）、`language`（语言风格）——在未装配前与内核无耦合，其状态既不入快照也不入审计，构成观测盲区。
+
+本配置定义**挂载 + 聚合**的接入方式，**MUST NOT** 改变默认契约：
+
+| 要求 | 内容 |
+|---|---|
+| 挂载 | `attach_features(**modules)`；槽位名 **MUST** 属于上述六项；未知槽位 **MUST** 报错，**MUST NOT** 静默丢弃 |
+| 默认 | 未挂载时 `snapshot()` **MUST** 保持 §4.1 的键集与键数不变 |
+| 取用 | 聚合视图 **MUST** 仅在 `snapshot(include_features=True)` 时提供 |
+| 键 | 聚合视图在默认键之外**恰好增加一个**顶层键 `features` |
+| 内容 | `features` 为对象，键为**已挂载**的槽位名；未挂载的槽位 **MUST NOT** 出现（**MUST NOT** 以空占位） |
+| 审计 | `features` 内每个字段的终值与变化 **MUST** 分别进入 §6.4 摘要与 §6.3 delta，路径为 `features.<槽位>.<字段>` |
+
+因此聚合视图为 **31 键**（主默认 30 + `features`）、**20 键**（未默认 19 + `features`）、**33 键**（AAE-A 32 + `features`）。
+
+扩展模块内部动力学不经过内核公共入口，因此：
+
+- 模块 **SHOULD** 提供 `snapshot() -> dict`；未提供时实现 **MUST** 退化为其公开属性的副本，**MUST NOT** 留空；
+- 触发模块状态变更的调用 **SHOULD** 走 `call_feature(slot, method_name, *args)`。该入口 **MUST** 在调用前后各取一次聚合视图，并以 `feature_call` 事件类型、携带 `slot` / `method` / `args` / `delta` 落审计。
+
+**边界**：本配置只解决"已挂载即可观测、可归因"，**不**使扩展模块参与内核动力学。模块输出是否回流进 `fluid` / `mood` 由接入方在 `process_vector` 前置阶段自行决定。要求模块与内核**双向耦合**属改写核心动力学，**MUST NOT** 以本扩展配置的名义声称已实现。
 
 ---
 
@@ -248,13 +299,15 @@ memory_count, expected_count, last_perceived, protective
 | `sleep` | `(hours)` | 睡眠债清除、梦境情绪加工、恐惧消退、能量恢复、醒来重置 |
 | `expect` | `(event_id, valence, confidence=0.5)` | 登记未来事件预期 |
 | `induce_dissonance` | `(magnitude, belief_domain="")` | 注入信念-行为冲突 |
-| `snapshot` | `() -> Dict` | 返回 §4 定义的完整状态 |
+| `snapshot` | `(include_features: bool = False) -> Dict` | 返回 §4 定义的完整状态；置 `True` 时追加 §4.11 的聚合视图 |
 | `set_clock` | `(t: Optional[float])` | 注入虚拟时间；传 `None` 恢复墙钟 |
 | `advance_clock` | `(dt)` | 虚拟时钟前推 `dt` 秒 |
+| `attach_features` | `(**modules) -> Self` | 挂载扩展模块（§4.11）；未知槽位 **MUST** 报错 |
+| `call_feature` | `(slot, method_name, *args, **kwargs)` | 在已挂载模块上调用方法并落 `feature_call` 审计（§4.11） |
 
 **时间边界**：单步时间 **MUST** 以 86400 秒（24 h）封顶。
 
-> **`idle` 与 `sleep` 在参考实现中不产生核验记录。** 调用方若需要完整轨迹 **MUST** 自行记录；实现 **SHOULD** 记录它们。
+> **状态结算类入口同样产生审计记录。** `idle` 与 `sleep` 都会结算状态（睡眠债、心境漂移、创伤愈合、防御仓衰减），因此实现 **MUST** 为它们落核验记录（事件类型 `idle` / `sleep`）。不记录会使"状态变了却无归因"的盲区重新出现。
 
 ---
 
@@ -280,7 +333,9 @@ memory_count, expected_count, last_perceived, protective
 | `event` 值 | 触发 |
 |---|---|
 | `process_vector` | 每次向量施加 |
+| `idle` | 一次 `idle()` 状态结算 |
 | `sleep` | 一次 `sleep()` |
+| `feature_call` | 一次 `call_feature()` 扩展模块调用（§4.11） |
 | `expect` | 一次 `expect()` |
 | `induce_dissonance` | 一次 `induce_dissonance()` |
 | `llm_call` | 一次语言模型调用（见 §6.5） |
@@ -304,8 +359,12 @@ memory_count, expected_count, last_perceived, protective
 
 | | `DELTA_SCALARS` | `DELTA_NESTED` |
 |---|---|---|
-| **[主]**（14 项） | `self_esteem, energy, fatigue, excitation, max_trust, suppression_load, denial_load, rationalization_load, latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent, memory_count, expected_count` | `fluid, mood, trauma` |
-| **[未]**（10 项） | `self_esteem, energy, fatigue, excitation, max_trust, latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent, memory_count, expected_count` | `fluid, mood, protective` |
+| **[主]**（20 项） | `self_esteem, energy, fatigue, excitation, max_trust, suppression_load, denial_load, rationalization_load, latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity, psy_dilation, suppression_burst_cd, avalanche_cd, denial_burst_cd, arousal_recent, memory_count, expected_count` | `fluid, mood, trauma, fluid_target`（AAE-A 开启时另含 `fluid_baseline`） |
+| **[未]**（14 项） | `self_esteem, energy, fatigue, excitation, max_trust, latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity, psy_dilation, arousal_recent, memory_count, expected_count` | `fluid, mood, protective, fluid_target` |
+
+> `fluid_baseline` 仅存在于 AAE-A 扩展配置（§4.10）的键集，故其 delta 展开只在扩展配置下产生。
+
+**扩展模块路径**：聚合视图（§4.11）存在时，`features` 内的字段 **MUST** 展开为 `features.<槽位>.<字段>` 的点号路径参与同一算法；字段值为列表 / 对象时按整值比对，**MUST NOT** 伪造算术差。
 
 两者的 `DELTA_SCALARS` 差异反映变体裁剪（见 §4.6），**MUST NOT** 为消除差异而强行对齐。
 
@@ -313,9 +372,9 @@ memory_count, expected_count, last_perceived, protective
 
 核验记录的 `snapshot` 字段是完整状态的**子集**，键集为：
 
-**[主]**（17 键）：`fluid, mood, self_esteem, energy, fatigue, excitation, max_trust, suppression_load, denial_load, rationalization_load, latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent, trauma, memory_count, expected_count`
+**[主]**（24 键）：`fluid, mood, self_esteem, energy, fatigue, excitation, max_trust, suppression_load, denial_load, rationalization_load, latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity, psy_dilation, suppression_burst_cd, avalanche_cd, denial_burst_cd, arousal_recent, trauma, memory_count, expected_count`（AAE-A 开启时另含 `fluid_baseline`）
 
-**[未]**（14 键）：`fluid, mood, self_esteem, energy, fatigue, excitation, max_trust, latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent, memory_count, expected_count, protective`
+**[未]**（18 键）：`fluid, mood, self_esteem, energy, fatigue, excitation, max_trust, latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity, psy_dilation, arousal_recent, memory_count, expected_count, protective`
 
 ### 6.5 LLM 调用记录 **[共用]**
 
@@ -370,7 +429,7 @@ memory_count, expected_count, last_perceived, protective
 |---|---|---|
 | **L0 — 接口一致** | 实现 §3 输入契约与 §5 引擎入口 | "AAE interface compatible" |
 | **L1 — 状态一致** | L0 + 快照键集与区间满足 §4 | "AAE state compatible" |
-| **L2 — 审计一致** | L1 + delta 算法满足 §6.3，证据链可跨机复算 | "AAE conformant" |
+| **L2 — 审计一致** | L1 + delta 算法满足 §6.3（含 §4.11 的 `features.*` 路径），证据链可跨机复算 | "AAE conformant" |
 
 > 一致性**不**包含正确性。见 §9.2。
 
@@ -394,9 +453,9 @@ memory_count, expected_count, last_perceived, protective
 
 ## 10. 版本与兼容性
 
-- 顶层快照键集的增删 **MUST** 提升主版本号；
+- 顶层快照键集的增删 **MUST** 提升主版本号（故 1.0.0 相对旧版由 23 / 15 键扩为 30 / 19 键）；
 - 区间收窄 **MUST** 提升主版本号；
-- 新增可选字段 / 新增事件词汇 **MAY** 在次版本号内引入。
+- 新增可选字段 / 新增事件词汇 / 新增可选扩展配置（§4.10、§4.11）**MAY** 在次版本号内引入。
 
 ---
 

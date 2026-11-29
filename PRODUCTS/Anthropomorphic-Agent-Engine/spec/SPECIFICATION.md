@@ -1,7 +1,7 @@
 # Anthropomorphic Agent Engine (AAE) — Specification
 
-> **Document info**: Version 1.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
-> **Basis**: the engine data contract (`docs/agent-standard.md`) and acceptance methodology (`docs/EVALUATION.md`); both are implementation-layer documents and are not in this public repository.
+> **Document info**: Version 1.0.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
+> **Basis**: the engine data contract (`docs/agent-standard.md`, AAES-2026-001 v1.0.0) and acceptance methodology (`docs/EVALUATION.md`); both are implementation-layer documents and are not in this public repository.
 >
 > **This specification describes the interface contract surface only**: input contract, state contract, engine entry points, audit contract, and determinism preconditions. Dynamic coefficients, tuning rationale, and source-level identifiers are confidential deliverables and are not described here — a specification answers "what must hold", not "how we tuned it".
 >
@@ -114,28 +114,34 @@ The core **MUST** ignore keys not defined in §3.1. An implementation **MUST NOT
 
 ### 4.1 Snapshot Top-Level Key Set **[shared]**
 
-A conforming implementation **MUST** make `snapshot()` return the following key sets. Both key count and key names are strong constraints; the implementation **MUST NOT** add or remove top-level keys without a major version bump.
+A conforming implementation **MUST** make the default `snapshot()` return the following key sets. Both key count and key names are strong constraints; the implementation **MUST NOT** add or remove top-level keys without a major version bump. An explicitly enabled optional configuration **MUST** use only the extension keys defined in §4.10 / §4.11 and **MUST NOT** change the default configuration.
 
-**[main]** (23 keys):
+**[main]** (30 keys):
 
 ```
 fluid, mood, self_esteem, energy, fatigue, excitation, max_trust,
 suppression_load, denial_load, rationalization_load, latent_pressure,
-cognitive_dissonance, sleep_debt, arousal_recent, trauma, memory_count,
-expected_count, last_perceived, llm_call_count, llm_failed_count,
-total_prompt_tokens, total_completion_tokens, total_tokens
+cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity,
+psy_dilation, suppression_burst_cd, avalanche_cd, denial_burst_cd,
+fluid_target, arousal_recent, trauma, memory_count, expected_count,
+last_perceived, llm_call_count, llm_failed_count, total_prompt_tokens,
+total_completion_tokens, total_tokens
 ```
 
-**[minor]** (15 keys):
+**[minor]** (19 keys):
 
 ```
 fluid, mood, self_esteem, energy, fatigue, excitation, max_trust,
-latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent,
+latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base,
+dynamic_viscosity, psy_dilation, fluid_target, arousal_recent,
 memory_count, expected_count, last_perceived, protective
 ```
 
-- **[main]** only: `suppression_load` / `denial_load` / `rationalization_load` (defense compartment), `trauma` (trauma nodes), five `llm_*` / `total_*` metering fields
+- **[main]** only: `suppression_load` / `denial_load` / `rationalization_load` (defense compartment), three `*_burst_cd` cooldown timers (gating suppression rebound / latent avalanche / denial rupture), `trauma` (trauma nodes), five `llm_*` / `total_*` metering fields
 - **[minor]** only: `protective` (compliance protection report, §4.6)
+- **shared**: `time_compress_base` (time-compression base), `dynamic_viscosity` / `psy_dilation` (denominator and numerator of the psychological time step), `fluid_target` (emotion convergence target)
+
+> **Why these keys were added**: all of them drive the dynamics — they directly affect the evolution path, yet were absent from earlier snapshots. §4.9 requires that driving quantities not be unobservable hidden variables, so 1.0.0 brings them in. Every added quantity **MUST** enter the delta coverage of §6.3.
 
 Machine-readable definition: [`schema/snapshot.schema.json`](./schema/snapshot.schema.json)
 
@@ -223,8 +229,12 @@ This variant **MUST NOT** contain a `trauma_state` field and **MUST NOT** contai
 | `cognitive_dissonance` | [0, 1] | 0.0 | Belief-behaviour conflict |
 | `sleep_debt` | [0, 1] | 0.0 | Accumulated sleep debt |
 | `arousal_recent` | [0, 1] | 0.0 | Slow memory of recent event arousal; drives mood relaxation rate |
+| `time_compress_base` | [0, 1] | 1.0 | Time-compression base; decays under sustained settling, determines effective step length |
+| `dynamic_viscosity` | [1, ∞) | 1.0 | Psychological viscosity; denominator of the psychological time step |
+| `psy_dilation` | [0, 1] | 0.0 | Psychological time dilation; numerator term of the step |
+| `fluid_target` | see §4.10 | follows baseline | Emotion convergence target (8-dimensional object, not a scalar) |
 
-**[main]** only: `suppression_load` / `denial_load` / `rationalization_load`, each `[0, ∞)`, initial 0.0.
+**[main]** only: `suppression_load` / `denial_load` / `rationalization_load`, each `[0, ∞)`, initial 0.0; `suppression_burst_cd` / `avalanche_cd` / `denial_burst_cd`, each `[0, ∞)` (seconds), initial 0.0, cooldown gates of the corresponding burst mechanisms.
 
 ### 4.8 Expected Events **[shared]**
 
@@ -232,7 +242,48 @@ This variant **MUST NOT** contain a `trauma_state` field and **MUST NOT** contai
 
 ### 4.9 Audit Requirements on the Snapshot **[shared]**
 
-Every state quantity exposed by `snapshot()` **MUST** fall within the delta coverage of §6.3, or be explicitly declared a pure-output quantity. Quantities that drive the dynamics (e.g. `arousal_recent`) **MUST NOT** be unobservable hidden variables — otherwise the audit chain breaks.
+Every state quantity exposed by `snapshot()` **MUST** fall within the delta coverage of §6.3, or be explicitly declared a pure-output quantity. Quantities that drive the dynamics (e.g. `arousal_recent`, `time_compress_base`, `dynamic_viscosity`) **MUST NOT** be unobservable hidden variables — otherwise the audit chain breaks.
+
+An implementation **MUST NOT** retain state fields that do not participate in the dynamics: write-only or never-referenced fields mislead audit readers.
+
+### 4.10 AAE-A Adaptive Personality Baseline Configuration **[main · optional]**
+
+When the caller explicitly enables `baseline_adaptation=True`, the main engine enters an independent optional configuration. The default is `False`; when not explicitly enabled the implementation **MUST** use the 30-key default set of §4.1, and `fluid_baseline` **MUST** keep its factory value.
+
+The extended `snapshot()` **MUST** add exactly two keys beyond the default 30:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `baseline_adaptation` | bool | Always `True`; marks the extended configuration |
+| `fluid_baseline` | object | Current 8-dimensional personality baseline; each dimension numeric and bounded by implementation-side hard limits |
+
+The extended configuration is therefore **32 keys**. The two configurations are negotiated explicitly by the caller; consumers **MUST NOT** merge their key sets into one contract. The configuration belongs to the main engine only — the minor variant **MUST NOT** expose the switch or the extension keys.
+
+`fluid_baseline` drives subsequent state evolution; its terminal value and changes **MUST** enter the §6.4 audit summary and the §6.3 delta respectively. The factory anchor **MUST** be frozen at initialisation.
+
+### 4.11 Feature Extension Module Integration **[shared · optional]**
+
+The default key set covers native state only. Extension modules supplied separately by the integrator — `identity`, `goal`, `bias`, `value`, `world`, `language` — are uncoupled from the core before assembly: their state is neither snapshotted nor audited, which is an observability blind spot.
+
+This configuration defines an **attach + aggregate** integration that **MUST NOT** change the default contract:
+
+| Requirement | Content |
+|---|---|
+| Attach | `attach_features(**modules)`; slot names **MUST** be among the six above; unknown slots **MUST** raise, **MUST NOT** be silently dropped |
+| Default | With nothing attached, `snapshot()` **MUST** keep the §4.1 key set and count unchanged |
+| Access | The aggregate view **MUST** be provided only by `snapshot(include_features=True)` |
+| Key | The aggregate view adds **exactly one** top-level key, `features`, beyond the default keys |
+| Content | `features` is an object keyed by **attached** slot names; unattached slots **MUST NOT** appear (**MUST NOT** be empty placeholders) |
+| Audit | Every field inside `features` **MUST** enter the §6.4 summary and §6.3 delta, at path `features.<slot>.<field>` |
+
+The aggregate view is therefore **31 keys** (main default 30 + `features`), **20 keys** (minor default 19 + `features`), or **33 keys** (AAE-A 32 + `features`).
+
+Extension module dynamics do not pass through the core entry points, therefore:
+
+- a module **SHOULD** provide `snapshot() -> dict`; if absent, the implementation **MUST** fall back to a copy of its public attributes and **MUST NOT** leave it empty;
+- calls that mutate module state **SHOULD** go through `call_feature(slot, method_name, *args)`. That entry point **MUST** take the aggregate view before and after the call and write an audit record of event type `feature_call` carrying `slot` / `method` / `args` / `delta`.
+
+**Boundary**: this configuration only makes attached modules observable and attributable; it does **not** make them participate in core dynamics. Whether module output flows back into `fluid` / `mood` is decided by the integrator in a pre-`process_vector` stage. Requiring bidirectional coupling with the core is a rewrite of core dynamics and **MUST NOT** be claimed under this configuration.
 
 ---
 
@@ -248,13 +299,15 @@ A conforming implementation **MUST** expose:
 | `sleep` | `(hours)` | Sleep-debt clearance, dream emotion processing, fear extinction, energy recovery, wake reset |
 | `expect` | `(event_id, valence, confidence=0.5)` | Register anticipation of a future event |
 | `induce_dissonance` | `(magnitude, belief_domain="")` | Inject a belief-behaviour conflict |
-| `snapshot` | `() -> Dict` | Return the complete state defined in §4 |
+| `snapshot` | `(include_features: bool = False) -> Dict` | Return the complete state defined in §4; `True` appends the §4.11 aggregate view |
 | `set_clock` | `(t: Optional[float])` | Inject virtual time; pass `None` to restore wall clock |
 | `advance_clock` | `(dt)` | Advance the virtual clock by `dt` seconds |
+| `attach_features` | `(**modules) -> Self` | Attach extension modules (§4.11); unknown slots **MUST** raise |
+| `call_feature` | `(slot, method_name, *args, **kwargs)` | Invoke a method on an attached module and write a `feature_call` audit record (§4.11) |
 
 **Time bound**: a single step **MUST** be capped at 86400 seconds (24 h).
 
-> **`idle` and `sleep` do not produce audit records in the reference implementation.** Callers needing a complete trace **MUST** record them themselves; an implementation **SHOULD** record them.
+> **State-settling entry points also produce audit records.** `idle` and `sleep` both settle state (sleep debt, mood drift, trauma healing, defense-compartment decay), so an implementation **MUST** write audit records for them (event types `idle` / `sleep`). Omitting them would reintroduce the blind spot where state changes without attribution.
 
 ---
 
@@ -280,7 +333,9 @@ Each audit record is one line of JSON (JSONL). The envelope **MUST** contain:
 | `event` value | Triggered by |
 |---|---|
 | `process_vector` | Each vector application |
+| `idle` | One `idle()` state settlement |
 | `sleep` | One `sleep()` call |
+| `feature_call` | One `call_feature()` extension-module call (§4.11) |
 | `expect` | One `expect()` call |
 | `induce_dissonance` | One `induce_dissonance()` call |
 | `llm_call` | One language-model call (§6.5) |
@@ -304,8 +359,12 @@ Each audit record is one line of JSON (JSONL). The envelope **MUST** contain:
 
 | | `DELTA_SCALARS` | `DELTA_NESTED` |
 |---|---|---|
-| **[main]** (14) | `self_esteem, energy, fatigue, excitation, max_trust, suppression_load, denial_load, rationalization_load, latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent, memory_count, expected_count` | `fluid, mood, trauma` |
-| **[minor]** (10) | `self_esteem, energy, fatigue, excitation, max_trust, latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent, memory_count, expected_count` | `fluid, mood, protective` |
+| **[main]** (20) | `self_esteem, energy, fatigue, excitation, max_trust, suppression_load, denial_load, rationalization_load, latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity, psy_dilation, suppression_burst_cd, avalanche_cd, denial_burst_cd, arousal_recent, memory_count, expected_count` | `fluid, mood, trauma, fluid_target` (plus `fluid_baseline` under AAE-A) |
+| **[minor]** (14) | `self_esteem, energy, fatigue, excitation, max_trust, latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity, psy_dilation, arousal_recent, memory_count, expected_count` | `fluid, mood, protective, fluid_target` |
+
+> `fluid_baseline` exists only in the AAE-A key set (§4.10), so its delta expansion occurs only in that configuration.
+
+**Extension-module paths**: when the aggregate view (§4.11) is present, fields inside `features` **MUST** be expanded into dot paths `features.<slot>.<field>` under the same algorithm; values that are lists / objects are compared whole and **MUST NOT** be given fabricated arithmetic differences.
 
 The `DELTA_SCALARS` difference reflects variant reduction (§4.6) and **MUST NOT** be forcibly aligned.
 
@@ -313,9 +372,9 @@ The `DELTA_SCALARS` difference reflects variant reduction (§4.6) and **MUST NOT
 
 The `snapshot` field of an audit record is a **subset** of the complete state, with key sets:
 
-**[main]** (17 keys): `fluid, mood, self_esteem, energy, fatigue, excitation, max_trust, suppression_load, denial_load, rationalization_load, latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent, trauma, memory_count, expected_count`
+**[main]** (24 keys): `fluid, mood, self_esteem, energy, fatigue, excitation, max_trust, suppression_load, denial_load, rationalization_load, latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity, psy_dilation, suppression_burst_cd, avalanche_cd, denial_burst_cd, arousal_recent, trauma, memory_count, expected_count` (plus `fluid_baseline` under AAE-A)
 
-**[minor]** (14 keys): `fluid, mood, self_esteem, energy, fatigue, excitation, max_trust, latent_pressure, cognitive_dissonance, sleep_debt, arousal_recent, memory_count, expected_count, protective`
+**[minor]** (18 keys): `fluid, mood, self_esteem, energy, fatigue, excitation, max_trust, latent_pressure, cognitive_dissonance, sleep_debt, time_compress_base, dynamic_viscosity, psy_dilation, arousal_recent, memory_count, expected_count, protective`
 
 ### 6.5 LLM Call Records **[shared]**
 

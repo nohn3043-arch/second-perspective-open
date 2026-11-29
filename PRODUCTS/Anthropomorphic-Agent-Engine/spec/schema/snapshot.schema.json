@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nohnlins.com/spec/aae/snapshot.schema.json",
   "title": "AAE Agent State Snapshot",
-  "description": "Conformance-critical state contract for the Anthropomorphic Agent Engine. Two variants are defined: [main] (23 top-level keys) and [minor] (15 top-level keys). Key names and key counts are strong constraints: neither may change without a major version bump. Unknown extra keys are tolerated (ignored by the core) but MUST NOT be claimed to have any effect. Dynamic coefficients and tuning rationale are out of scope for this contract.",
+  "description": "Conformance-critical state contract for the Anthropomorphic Agent Engine. Two variants are defined: [main] (30 top-level keys) and [minor] (19 top-level keys), as of spec 1.0.0. Key names and key counts are strong constraints: neither may change without a major version bump. Two optional extensions are defined but MUST NOT alter the default key set: AAE-A (spec 4.10) and the feature aggregate view (spec 4.11). Unknown extra keys are tolerated (ignored by the core) but MUST NOT be claimed to have any effect. Dynamic coefficients and tuning rationale are out of scope for this contract.",
   "oneOf": [
     { "$ref": "#/$defs/mainSnapshot" },
     { "$ref": "#/$defs/minorSnapshot" }
@@ -80,6 +80,31 @@
         "reality_reminder_due"
       ]
     },
+    "fluidTarget": {
+      "type": "object",
+      "description": "Emotion convergence target. MUST contain exactly these 8 keys, each in [0,1]. Added in 1.0.0: it drives convergence yet was previously unobservable.",
+      "properties": {
+        "喜悦": { "$ref": "#/$defs/unit" },
+        "愤怒": { "$ref": "#/$defs/unit" },
+        "恐惧": { "$ref": "#/$defs/unit" },
+        "信任": { "$ref": "#/$defs/unit" },
+        "疏离": { "$ref": "#/$defs/unit" },
+        "张力": { "$ref": "#/$defs/unit" },
+        "愧疚": { "$ref": "#/$defs/unit" },
+        "羞耻": { "$ref": "#/$defs/unit" }
+      },
+      "required": ["喜悦", "愤怒", "恐惧", "信任", "疏离", "张力", "愧疚", "羞耻"],
+      "additionalProperties": false
+    },
+    "cooldown": {
+      "type": "number", "minimum": 0,
+      "description": "Burst cooldown in seconds (main variant only)."
+    },
+    "features": {
+      "type": "object",
+      "description": "Optional aggregate view of attached extension modules (spec 4.11). Present ONLY when snapshot(include_features=True). Keys are ATTACHED slot names among identity/goal/bias/value/world/language; unattached slots MUST NOT appear as empty placeholders.",
+      "additionalProperties": { "type": "object" }
+    },
     "lastPerceived": {
       "type": "object",
       "description": "The most recently perceived interoceptive vector (pure-output quantity).",
@@ -87,7 +112,7 @@
     },
     "mainSnapshot": {
       "type": "object",
-      "description": "[main] variant snapshot — 23 top-level keys.",
+      "description": "[main] variant snapshot — 30 top-level keys (1.0.0). Optional: `features` (spec 4.11) and the AAE-A baseline extension (spec 4.10), each adding at most one further top-level key.",
       "properties": {
         "fluid": { "$ref": "#/$defs/fluid" },
         "mood": { "$ref": "#/$defs/mood" },
@@ -102,6 +127,13 @@
         "latent_pressure": { "type": "number", "minimum": 0 },
         "cognitive_dissonance": { "$ref": "#/$defs/unit" },
         "sleep_debt": { "$ref": "#/$defs/unit" },
+        "time_compress_base": { "type": "number", "minimum": 0, "maximum": 1 },
+        "dynamic_viscosity": { "type": "number", "minimum": 1 },
+        "psy_dilation": { "$ref": "#/$defs/unit" },
+        "suppression_burst_cd": { "$ref": "#/$defs/cooldown" },
+        "avalanche_cd": { "$ref": "#/$defs/cooldown" },
+        "denial_burst_cd": { "$ref": "#/$defs/cooldown" },
+        "fluid_target": { "$ref": "#/$defs/fluidTarget" },
         "arousal_recent": { "$ref": "#/$defs/unit" },
         "trauma": { "$ref": "#/$defs/trauma" },
         "memory_count": { "type": "integer", "minimum": 0 },
@@ -111,21 +143,26 @@
         "llm_failed_count": { "type": "integer", "minimum": 0 },
         "total_prompt_tokens": { "type": "integer", "minimum": 0 },
         "total_completion_tokens": { "type": "integer", "minimum": 0 },
-        "total_tokens": { "type": "integer", "minimum": 0 }
+        "total_tokens": { "type": "integer", "minimum": 0 },
+        "features": { "$ref": "#/$defs/features" },
+        "baseline_adaptation": { "type": "boolean", "const": true },
+        "fluid_baseline": { "$ref": "#/$defs/fluidTarget" }
       },
       "required": [
         "fluid", "mood", "self_esteem", "energy", "fatigue", "excitation",
         "max_trust", "suppression_load", "denial_load", "rationalization_load",
         "latent_pressure", "cognitive_dissonance", "sleep_debt",
-        "arousal_recent", "trauma", "memory_count", "expected_count",
-        "last_perceived", "llm_call_count", "llm_failed_count",
+        "time_compress_base", "dynamic_viscosity", "psy_dilation",
+        "suppression_burst_cd", "avalanche_cd", "denial_burst_cd",
+        "fluid_target", "arousal_recent", "trauma", "memory_count",
+        "expected_count", "last_perceived", "llm_call_count", "llm_failed_count",
         "total_prompt_tokens", "total_completion_tokens", "total_tokens"
       ],
       "additionalProperties": false
     },
     "minorSnapshot": {
       "type": "object",
-      "description": "[minor] variant snapshot — 15 top-level keys. MUST NOT contain trauma or defence-compartment keys.",
+      "description": "[minor] variant snapshot — 19 top-level keys (1.0.0). MUST NOT contain trauma, defence-compartment or cooldown keys. Optional: `features` (spec 4.11).",
       "properties": {
         "fluid": { "$ref": "#/$defs/fluid" },
         "mood": { "$ref": "#/$defs/mood" },
@@ -137,15 +174,21 @@
         "latent_pressure": { "type": "number", "minimum": 0 },
         "cognitive_dissonance": { "$ref": "#/$defs/unit" },
         "sleep_debt": { "$ref": "#/$defs/unit" },
+        "time_compress_base": { "type": "number", "minimum": 0, "maximum": 1 },
+        "dynamic_viscosity": { "type": "number", "minimum": 1 },
+        "psy_dilation": { "$ref": "#/$defs/unit" },
+        "fluid_target": { "$ref": "#/$defs/fluidTarget" },
         "arousal_recent": { "$ref": "#/$defs/unit" },
         "memory_count": { "type": "integer", "minimum": 0 },
         "expected_count": { "type": "integer", "minimum": 0 },
         "last_perceived": { "$ref": "#/$defs/lastPerceived" },
-        "protective": { "$ref": "#/$defs/protective" }
+        "protective": { "$ref": "#/$defs/protective" },
+        "features": { "$ref": "#/$defs/features" }
       },
       "required": [
         "fluid", "mood", "self_esteem", "energy", "fatigue", "excitation",
         "max_trust", "latent_pressure", "cognitive_dissonance", "sleep_debt",
+        "time_compress_base", "dynamic_viscosity", "psy_dilation", "fluid_target",
         "arousal_recent", "memory_count", "expected_count", "last_perceived",
         "protective"
       ],
@@ -155,7 +198,11 @@
           { "required": ["trauma"] },
           { "required": ["suppression_load"] },
           { "required": ["denial_load"] },
-          { "required": ["rationalization_load"] }
+          { "required": ["rationalization_load"] },
+          { "required": ["suppression_burst_cd"] },
+          { "required": ["avalanche_cd"] },
+          { "required": ["denial_burst_cd"] },
+          { "required": ["baseline_adaptation"] }
         ]
       }
     }
