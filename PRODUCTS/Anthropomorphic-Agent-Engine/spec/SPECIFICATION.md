@@ -1,6 +1,6 @@
 # Anthropomorphic Agent Engine (AAE) — Specification
 
-> **Document info**: Version 1.1.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
+> **Document info**: Version 1.2.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
 > **Basis**: the engine data contract (`docs/agent-standard.md`, AAES-2026-001 v1.0.0) and acceptance methodology (`docs/EVALUATION.md`); both are implementation-layer documents and are not in this public repository.
 >
 > **This specification describes the interface contract surface only**: input contract, state contract, engine entry points, audit contract, and determinism preconditions. Dynamic coefficients, tuning rationale, and source-level identifiers are confidential deliverables and are not described here — a specification answers "what must hold", not "how we tuned it".
@@ -333,6 +333,56 @@ These views **MUST NOT** change the default contract:
 
 **Coupling configuration**: `default_emotion_groups()` **MUST** return an independent configuration on every call, organised as `group name -> (source, target) -> weight`, with weights in [-1, 1]; basic emotions and excitation **MAY** act as source or target, while compound emotions **MUST** act as source only; a new role dimension **MUST** be registered with `register_emotion(name, baseline)` and have its edges configured explicitly, and **MUST NOT** collide with a basic or compound emotion name. A custom `coupling_gain` **MUST** be a side-effect-free function that only reads the previous round's state and the context and returns a value in [0, 1]. All coefficients are implementation-layer and are not described here.
 
+### 4.14 Sustained-State Extension View **[main · optional]**
+
+The input model of §4.1–§4.13 recognises only *events*: one input strikes, then the state relaxes back to its target. This extension adds a second kind of input — not an event, but a **persisting situation**: the satisfaction of a meal, hours of continuous interrogation, the drain of long-term caregiving. What characterises such a situation is that **duration is itself the dose**: at equal intensity, one hour and one minute are not the same thing.
+
+It is enabled by constructing with `sustained_enabled=True`. It is off by default; when disabled the three write entry points **MUST** raise and **MUST** have zero effect on state.
+
+This view **MUST NOT** alter the default contract:
+
+| Requirement | Content |
+|---|---|
+| Extension view | `snapshot(include_sustained=True)` **MUST** add **exactly one** top-level key `sustained` beyond the default keys |
+| View shape | `sustained` **MUST** contain exactly two sub-keys, `active` and `aftereffects` |
+| Read semantics | Reading **MUST NOT** advance the simulation and **MUST NOT** mutate state; the returned value **MUST** be a deep copy |
+| Minor variant | **MUST NOT** expose `sustained_enabled`, the three write entry points or this view |
+
+`active` **MUST** be keyed by `state_id`, and each entry **MUST** contain:
+
+| Field | Type / range | Meaning |
+|---|---|---|
+| `valence` | float, [-1, 1] | Valence; positive is a positive sustained state, negative the opposite |
+| `intensity` | float, [0, 1] | Intensity; governs both accumulation rate and displacement cap |
+| `dose` | float, ≥0 | Dose, monotonically increasing, and **MUST NOT** be reset by an intensity change |
+| `elapsed` | float, ≥0 | Seconds elapsed |
+| `started_at` | float | Start timestamp |
+| `label` | string | Caller-supplied note, may be empty |
+
+`aftereffects` **MUST** be an array, and each entry **MUST** contain `state_id`, `valence`, `amplitude`, `elapsed` and `label`.
+
+**Entry points** (all **MAY** be provided by the main engine only, and only when this extension is enabled):
+
+| Entry point | Signature | Requirement |
+|---|---|---|
+| `start_sustained` | `(state_id, valence, intensity=1.0, label="")` | **MUST** raise on a duplicate `state_id`, on out-of-range or non-finite arguments, or when the active count exceeds the cap |
+| `update_sustained` | `(state_id, *, valence=None, intensity=None)` | Adjust valence or intensity; `dose` and `elapsed` **MUST NOT** be reset |
+| `end_sustained` | `(state_id)` | End the state and convert it into an aftereffect; **MUST** return an object containing `state_id`, `dose`, `elapsed` and `aftereffect` |
+| `sustained_state` | `()` | Read-only `{active, aftereffects}`; **MUST NOT** advance the simulation |
+
+**Dynamics requirements** (form is fixed; coefficients are implementation-layer):
+
+1. **Dose accumulation**: `dose` **MUST** accumulate as `intensity × dt` over real elapsed time, and **MUST** be settled before the target rebuild — otherwise this step's displacement cannot see this step's dose.
+2. **Saturation**: the displacement magnitude **MUST** saturate with dose (approximately linear for short situations, capped for long ones) and **MUST NOT** grow without bound.
+3. **Directionality**: positive valence **MUST** raise joy and trust and lower tension and fear; negative valence **MUST** act in the opposite direction.
+4. **Summed clamping**: multiple simultaneously active states **MUST** be summed per dimension and then clamped to a hard cap overall; the cap **MUST NOT** be breached merely because more states are active.
+5. **Aftereffect**: `end_sustained` **MUST** convert a fixed proportion of the actually-reached saturated magnitude into an aftereffect; aftereffects **MUST** decay exponentially over time and be cleared below a floor; a dose near zero **MUST NOT** leave a perceptible aftereffect.
+6. **Determinism**: every operation **MUST** be pure arithmetic with no randomness and no sampling; replaying the same `start / update / end / idle` sequence **MUST** yield the same trajectory.
+
+**Relation to event-driven input**: sustained states and the event input of §4.5 are **parallel and non-exclusive** pathways and **MUST** combine through the shared target–fluid pathway. A sustained state itself **MUST NOT** write memory traces, **MUST NOT** accumulate trauma and **MUST NOT** consume energy — those three remain with the event pathway.
+
+**Audit**: dose accumulation **MUST NOT** be recorded step by step (it would drown the audit chain). Records **MUST** be written only at `sustained_start`, `sustained_update` and `sustained_end`; `input` **MUST** contain `state_id` and **MAY** carry a `sustained` sub-view.
+
 ---
 
 ## 5. Engine Entry Points (Normative)
@@ -351,13 +401,17 @@ A conforming implementation **MUST** expose:
 | `register_emotion` | `(name, baseline=0.0)` | Register a role-specific emotion dimension (§4.13, main engine optional); **MUST NOT** collide with a basic or compound emotion name |
 | `expect` | `(event_id, valence, confidence=0.5)` | Register anticipation of a future event |
 | `induce_dissonance` | `(magnitude, belief_domain="")` | Inject a belief-behaviour conflict |
-| `snapshot` | `(include_features=False, *, include_stages=False, include_layers=False, actor="", include_day=False) -> Dict` | Return the complete state defined in §4; each switch appends respectively `features` (§4.11), `stages` / `layers` (§4.13) or `day_index` / `day_summaries` (§4.12); the default key set is unchanged |
+| `snapshot` | `(include_features=False, *, include_stages=False, include_layers=False, actor="", include_day=False, include_sustained=False) -> Dict` | Return the complete state defined in §4; each switch appends respectively `features` (§4.11), `stages` / `layers` (§4.13), `day_index` / `day_summaries` (§4.12) or `sustained` (§4.14); the default key set is unchanged |
+| `start_sustained` | `(state_id, valence, intensity=1.0, label="")` | Begin a sustained state (§4.14, main engine optional) |
+| `update_sustained` | `(state_id, *, valence=None, intensity=None)` | Adjust the valence or intensity of a sustained state; the dose is not reset (§4.14, main engine optional) |
+| `end_sustained` | `(state_id)` | End a sustained state and convert it into an aftereffect (§4.14, main engine optional) |
+| `sustained_state` | `() -> Dict` | Read `{active, aftereffects}` (§4.14, main engine optional, does not advance the simulation) |
 | `set_clock` | `(t: Optional[float])` | Inject virtual time; pass `None` to restore wall clock |
 | `advance_clock` | `(dt)` | Advance the virtual clock by `dt` seconds |
 | `attach_features` | `(**modules) -> Self` | Attach extension modules (§4.11); unknown slots **MUST** raise |
 | `call_feature` | `(slot, method_name, *args, **kwargs)` | Invoke a method on an attached module and write a `feature_call` audit record (§4.11) |
 
-> **Optional extension entry points.** `sleep_to_next_day` and `day_state` belong to the §4.12 daily-rollover extension; `emotion_layers` and `register_emotion` belong to the §4.13 layered-affect extension. Only the main engine **MAY** provide them. When provided they **MUST** satisfy every requirement of the corresponding section (§4.12 additionally **MUST** write a `day_rollover` record, see §6.2); when not provided the implementation **MUST NOT** claim the extension view.
+> **Optional extension entry points.** `sleep_to_next_day` and `day_state` belong to the §4.12 daily-rollover extension; `emotion_layers` and `register_emotion` belong to the §4.13 layered-affect extension; `start_sustained`, `update_sustained`, `end_sustained` and `sustained_state` belong to the §4.14 sustained-state extension. Only the main engine **MAY** provide them. When provided they **MUST** satisfy every requirement of the corresponding section (§4.12 additionally **MUST** write a `day_rollover` record; §4.14 additionally **MUST** write `sustained_start` / `sustained_update` / `sustained_end` records, see §6.2); when not provided the implementation **MUST NOT** claim the extension view.
 
 **Time bound**: a single step **MUST** be capped at 86400 seconds (24 h).
 
@@ -390,6 +444,9 @@ Each audit record is one line of JSON (JSONL). The envelope **MUST** contain:
 | `idle` | One `idle()` state settlement |
 | `sleep` | One `sleep()` call |
 | `day_rollover` | One `sleep_to_next_day()` call (daily rollover, §4.12) |
+| `sustained_start` | One `start_sustained()` call (sustained state, §4.14) |
+| `sustained_update` | One `update_sustained()` call (sustained state, §4.14) |
+| `sustained_end` | One `end_sustained()` call (sustained state, §4.14) |
 | `feature_call` | One `call_feature()` extension-module call (§4.11) |
 | `expect` | One `expect()` call |
 | `induce_dissonance` | One `induce_dissonance()` call |
@@ -510,7 +567,8 @@ The conformance baseline and the object under acceptance are **same-origin**. Th
 
 - Adding or removing top-level snapshot keys **MUST** bump the major version;
 - Narrowing a range **MUST** bump the major version;
-- New optional fields, new event vocabulary or new optional extension configurations (spec 4.10, 4.11, 4.12, 4.13) **MAY** be introduced in a minor version.
+- New optional fields, new event vocabulary or new optional extension configurations (spec 4.10, 4.11, 4.12, 4.13, 4.14) **MAY** be introduced in a minor version.
+- Increments of 1.2.0 over 1.1.0: the new §4.14 sustained-state extension view, four optional extension entry points (`start_sustained` / `update_sustained` / `end_sustained` / `sustained_state`), three event types (`sustained_start` / `sustained_update` / `sustained_end`), and `include_sustained` added to the `snapshot` signature; the default snapshot key sets (main 30 / minor 19) are unchanged.
 - Increments of 1.1.0 over 1.0.0: the new §4.12 daily-rollover extension view and §4.13 layered-affect extension views, four optional extension entry points (`sleep_to_next_day` / `day_state` / `emotion_layers` / `register_emotion`), the `day_rollover` event type, and corrected signature descriptions for `process_event` / `snapshot`; the default snapshot key sets (main 30 / minor 19) are unchanged.
 
 ---

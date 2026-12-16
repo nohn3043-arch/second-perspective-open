@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nohnlins.com/spec/aae/snapshot.schema.json",
   "title": "AAE Agent State Snapshot",
-  "description": "Conformance-critical state contract for the Anthropomorphic Agent Engine. Two variants are defined: [main] (30 top-level keys) and [minor] (19 top-level keys), as of spec 1.1.0 (default key set unchanged since 1.0.0). Key names and key counts are strong constraints: neither may change without a major version bump. Four optional extensions are defined but MUST NOT alter the default key set: AAE-A (spec 4.10), the feature aggregate view (spec 4.11), the daily-rollover day view (spec 4.12) and the layered-affect views (spec 4.13). Unknown extra keys are tolerated (ignored by the core) but MUST NOT be claimed to have any effect. Dynamic coefficients and tuning rationale are out of scope for this contract.",
+  "description": "Conformance-critical state contract for the Anthropomorphic Agent Engine. Two variants are defined: [main] (30 top-level keys) and [minor] (19 top-level keys), as of spec 1.2.0 (default key set unchanged since 1.0.0). Key names and key counts are strong constraints: neither may change without a major version bump. Five optional extensions are defined but MUST NOT alter the default key set: AAE-A (spec 4.10), the feature aggregate view (spec 4.11), the daily-rollover day view (spec 4.12), the layered-affect views (spec 4.13) and the sustained-state view (spec 4.14). Unknown extra keys are tolerated (ignored by the core) but MUST NOT be claimed to have any effect. Dynamic coefficients and tuning rationale are out of scope for this contract.",
   "oneOf": [
     { "$ref": "#/$defs/mainSnapshot" },
     { "$ref": "#/$defs/minorSnapshot" }
@@ -245,9 +245,52 @@
         }
       ]
     },
+    "sustainedState": {
+      "type": "object",
+      "description": "One active sustained state (spec 4.14). Duration is itself the dose.",
+      "properties": {
+        "valence": { "type": "number", "minimum": -1, "maximum": 1 },
+        "intensity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "dose": { "type": "number", "minimum": 0 },
+        "elapsed": { "type": "number", "minimum": 0 },
+        "started_at": { "type": "number" },
+        "label": { "type": "string" }
+      },
+      "required": ["valence", "intensity", "dose", "elapsed", "started_at", "label"],
+      "additionalProperties": false
+    },
+    "sustainedAftereffect": {
+      "type": "object",
+      "description": "Residual carried after a sustained state ended (spec 4.14).",
+      "properties": {
+        "state_id": { "type": "string" },
+        "valence": { "type": "number", "minimum": -1, "maximum": 1 },
+        "amplitude": { "type": "number", "minimum": 0 },
+        "elapsed": { "type": "number", "minimum": 0 },
+        "label": { "type": "string" }
+      },
+      "required": ["state_id", "valence", "amplitude", "elapsed", "label"],
+      "additionalProperties": false
+    },
+    "sustainedView": {
+      "type": "object",
+      "description": "Optional sustained-state view (spec 4.14, main variant only). Present ONLY when snapshot(include_sustained=True). MUST contain exactly two sub-keys: active and aftereffects.",
+      "properties": {
+        "active": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/sustainedState" }
+        },
+        "aftereffects": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sustainedAftereffect" }
+        }
+      },
+      "required": ["active", "aftereffects"],
+      "additionalProperties": false
+    },
     "mainSnapshot": {
       "type": "object",
-      "description": "[main] variant snapshot — 30 top-level keys (1.0.0). Optional: `features` (spec 4.11, one further key), the AAE-A baseline extension (spec 4.10, two further keys), the daily-rollover day view (spec 4.12, the two further keys `day_index` and `day_summaries`) and the layered-affect views (spec 4.13, the two further keys `layers` and `stages`).",
+      "description": "[main] variant snapshot — 30 top-level keys (1.0.0). Optional: `features` (spec 4.11, one further key), the AAE-A baseline extension (spec 4.10, two further keys), the daily-rollover day view (spec 4.12, the two further keys `day_index` and `day_summaries`), the layered-affect views (spec 4.13, the two further keys `layers` and `stages`) and the sustained-state view (spec 4.14, the further key `sustained`).",
       "properties": {
         "fluid": { "$ref": "#/$defs/fluid" },
         "mood": { "$ref": "#/$defs/mood" },
@@ -285,7 +328,8 @@
         "day_index": { "type": "integer", "minimum": 0 },
         "day_summaries": { "$ref": "#/$defs/daySummaries" },
         "layers": { "$ref": "#/$defs/emotionLayers" },
-        "stages": { "$ref": "#/$defs/eventStages" }
+        "stages": { "$ref": "#/$defs/eventStages" },
+        "sustained": { "$ref": "#/$defs/sustainedView" }
       },
       "required": [
         "fluid", "mood", "self_esteem", "energy", "fatigue", "excitation",

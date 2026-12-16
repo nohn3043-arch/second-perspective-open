@@ -34,6 +34,7 @@
 | **Emotion taxonomy** | 情感分类（基本 / 复合 / 特殊导向） | 本项目的概念约定，不属规范性契约：基本情感是 `fluid` 八维这类由事件直接引发的状态；复合情感是由同一轮基本情感与兴奋重算出的派生感受（键集属实现层，公开规范未定义）；特殊导向情感必须依赖导向对象（他人 / 欲望目标 / 规范）才成立，如贪婪与嫉妒，内核未实现，由接入方扩展模块承载。 |
 | **Daily rollover** | 过夜日结 | 睡过一夜后把天数加 1，并留一条当日水位摘要；数值不重置，次日在此基础上继续演化（§4.12，主引擎可选）。 |
 | **Layered affect** | 分层情感 | 把同一时刻的感受拆成六层读出（基础情绪 / 复合情感 / 关系情感 / 生理驱动 / 人格倾向 / 表达控制），并保留最近一次事件的阶段记录；主引擎可选，默认关闭（§4.13）。 |
+| **Sustained state** | 持续状态 | 与「事件」并列的第二类输入：不是一个事件，而是一段持续存在的情境（一顿饭、数小时拷问、长期照护）。时长本身就是剂量，按 `intensity × dt` 累积；位移对剂量饱和，正向抬喜悦 / 信任、负向抬恐惧 / 张力；结束后留一半幅度作残留并按半衰期衰减。主引擎可选，默认关闭（§4.14）。 |
 
 ## English
 
@@ -65,3 +66,4 @@
 | **Emotion taxonomy** | The project's conceptual convention, not part of the normative contract: basic emotions are event-driven states such as the eight `fluid` dimensions; compound emotions are derived feelings recomputed from the same round of basic emotions and excitation (their key set is implementation-layer and is not defined by the public specification); special-oriented emotions require an orienting object (another person / a desired goal / a norm) to exist — greed and jealousy belong here — and are not implemented in the core, so integrators carry them in extension modules. |
 | **Daily rollover** | After a night's sleep the day counter increments and one daily water-level summary is appended; values are not reset and the next day continues from the current state (spec 4.12, main engine optional). |
 | **Layered affect** | The feelings of one moment are read out as six layers (basic emotions / compound emotions / relational emotions / physiological drives / personality tendencies / expression control), and the stage record of the most recent event is kept; main engine optional, off by default (spec 4.13). |
+| **Sustained state** | A second class of input alongside "events": not an event but a persisting situation (a meal, hours of interrogation, long-term caregiving). Duration is itself the dose, accumulated as `intensity × dt`; the displacement saturates with dose, raising joy and trust when positive and fear and tension when negative; on ending, half the reached magnitude carries over as an aftereffect that decays by half-life. Main engine optional, off by default (spec 4.14). |

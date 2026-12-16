@@ -1,6 +1,6 @@
 # Anthropomorphic Agent Engine（AAE）规范（Specification）
 
-> **文档信息**：版本 1.1.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
+> **文档信息**：版本 1.2.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
 > **编制依据**：引擎数据契约（`docs/agent-standard.md`，AAES-2026-001 v1.0.0）与验收方法学（`docs/EVALUATION.md`），二者属实现层文档，不在本公开仓库。
 >
 > **本规范只描述接口契约面**：输入契约、状态契约、引擎入口、审计契约与确定性前提。动力学系数、调参依据与源码级标识符属保密交付物，本规范不予描述——规范回答"必须做到什么"，不回答"我们怎么调的"。
@@ -333,6 +333,56 @@ memory_count, expected_count, last_perceived, protective
 
 **联动配置**：`default_emotion_groups()` **MUST** 每次返回独立配置，按 `组名 -> (来源, 目标) -> 权重` 组织，权重 **MUST** 在 [-1, 1] 内；基础情绪与兴奋 **MAY** 作为来源或目标，复合情感 **MUST** 只能作为来源；新增角色维度 **MUST** 用 `register_emotion(name, baseline)` 注册并显式配置关联边，且 **MUST NOT** 与基础情绪或复合情感重名。自定义 `coupling_gain` **MUST** 是无副作用函数，只读上一轮状态与情境，返回 [0, 1]。所有系数均为实现层，公开规范不予描述。
 
+### 4.14 持续状态扩展视图 **[主 · 可选]**
+
+§4.1–§4.13 的输入模型只有「事件」：一次输入，冲击一下，然后松弛回靶标。本扩展补的是另一类输入——它不是一个事件，而是一段**持续存在的情境**：一顿饭期间的满足、被连续拷问数小时的恐惧、长期照护的消耗。这类情境的关键是**时长本身就是剂量**：同样强度，持续一小时与持续一分钟不是同一件事。
+
+以 `sustained_enabled=True` 构造时启用。默认关闭；未启用时三个写入口 **MUST** 抛错，且对状态 **MUST** 为零效应。
+
+本视图 **MUST NOT** 改变默认契约：
+
+| 要求 | 内容 |
+|---|---|
+| 扩展视图 | `snapshot(include_sustained=True)` **MUST** 在默认键之外**恰好增加一个**顶层键 `sustained` |
+| 视图结构 | `sustained` **MUST** 恰好包含 `active` 与 `aftereffects` 两个子键 |
+| 读取语义 | 读取 **MUST NOT** 推进模拟、**MUST NOT** 改写状态；返回值 **MUST** 是深拷贝 |
+| 未成年变体 | **MUST NOT** 暴露 `sustained_enabled`、三个写入口与该视图 |
+
+`active` **MUST** 以 `state_id` 为键，每项 **MUST** 含：
+
+| 字段 | 类型 / 区间 | 语义 |
+|---|---|---|
+| `valence` | float, [-1, 1] | 效价；正为正向持续状态，负为负向 |
+| `intensity` | float, [0, 1] | 强度；同时决定累积速率与位移上限 |
+| `dose` | float, ≥0 | 剂量，单调递增，**MUST NOT** 因强度调整而归零 |
+| `elapsed` | float, ≥0 | 已持续秒数 |
+| `started_at` | float | 起始时间戳 |
+| `label` | string | 调用方说明，可为空串 |
+
+`aftereffects` **MUST** 是数组，每项 **MUST** 含 `state_id`、`valence`、`amplitude`、`elapsed`、`label`。
+
+**入口**（均仅在主引擎、且仅在启用本扩展时 **MAY** 提供）：
+
+| 入口 | 签名 | 要求 |
+|---|---|---|
+| `start_sustained` | `(state_id, valence, intensity=1.0, label="")` | `state_id` 重复、参数越界或非有限数、活跃数超上限时 **MUST** 抛错 |
+| `update_sustained` | `(state_id, *, valence=None, intensity=None)` | 调整效价或强度；`dose` 与 `elapsed` **MUST NOT** 被重置 |
+| `end_sustained` | `(state_id)` | 结束并转入残留，**MUST** 返回含 `state_id`、`dose`、`elapsed`、`aftereffect` 的对象 |
+| `sustained_state` | `()` | 只读返回 `{active, aftereffects}`，**MUST NOT** 推进模拟 |
+
+**动力学要求**（形式已定，系数属实现层）：
+
+1. **剂量累积**：`dose` **MUST** 按 `intensity × dt` 随真实经过时间累积，且 **MUST** 在靶标重建之前结算——否则本步位移读不到本步剂量。
+2. **饱和**：位移幅值 **MUST** 对剂量饱和（短情境近似线性、长情境封顶），**MUST NOT** 随剂量无限增长。
+3. **方向性**：正向效价 **MUST** 抬高喜悦与信任、压低张力与恐惧；负向效价 **MUST** 产生相反方向的作用。
+4. **叠加钳制**：多个同时活跃的状态 **MUST** 按维度求和后整体钳制在硬上限内，**MUST NOT** 因状态数量增多而突破上限。
+5. **残留**：`end_sustained` **MUST** 把实际到达的饱和幅度按固定比例转为残留；残留 **MUST** 随时间指数衰减并在低于下限后清除；剂量接近于零时 **MUST NOT** 留下可观残留。
+6. **确定性**：全部运算 **MUST** 为纯算术，无随机、无采样；重放同一 `start / update / end / idle` 序列 **MUST** 得到同一轨迹。
+
+**与事件驱动的关系**：持续状态与 §4.5 的事件输入是**并列而不互斥**的两条通路，**MUST** 通过共同的靶标-流体通路合成。持续状态本身 **MUST NOT** 写记忆痕迹、**MUST NOT** 触发创伤累积、**MUST NOT** 消耗能量——这三项仍归事件通路。
+
+**审计**：剂量累积 **MUST NOT** 逐步落账（否则审计链被淹没）。**MUST** 仅在 `sustained_start`、`sustained_update`、`sustained_end` 三处落核验记录，`input` **MUST** 含 `state_id`，并 **MAY** 附加 `sustained` 子视图。
+
 ---
 
 ## 5. 引擎入口（Normative）
@@ -351,13 +401,17 @@ memory_count, expected_count, last_perceived, protective
 | `register_emotion` | `(name, baseline=0.0)` | 注册角色专属情绪维度（§4.13，主引擎可选）；**MUST NOT** 与基础情绪或复合情感重名 |
 | `expect` | `(event_id, valence, confidence=0.5)` | 登记未来事件预期 |
 | `induce_dissonance` | `(magnitude, belief_domain="")` | 注入信念-行为冲突 |
-| `snapshot` | `(include_features=False, *, include_stages=False, include_layers=False, actor="", include_day=False) -> Dict` | 返回 §4 定义的完整状态；各开关分别追加 §4.11 的 `features`、§4.13 的 `stages` / `layers`、§4.12 的 `day_index` / `day_summaries`；默认键集不变 |
+| `snapshot` | `(include_features=False, *, include_stages=False, include_layers=False, actor="", include_day=False, include_sustained=False) -> Dict` | 返回 §4 定义的完整状态；各开关分别追加 §4.11 的 `features`、§4.13 的 `stages` / `layers`、§4.12 的 `day_index` / `day_summaries`、§4.14 的 `sustained`；默认键集不变 |
+| `start_sustained` | `(state_id, valence, intensity=1.0, label="")` | 开始一段持续状态（§4.14，主引擎可选） |
+| `update_sustained` | `(state_id, *, valence=None, intensity=None)` | 调整持续状态的效价或强度；剂量不清零（§4.14，主引擎可选） |
+| `end_sustained` | `(state_id)` | 结束持续状态并转为残留（§4.14，主引擎可选） |
+| `sustained_state` | `() -> Dict` | 读取 `{active, aftereffects}`（§4.14，主引擎可选，不推进模拟） |
 | `set_clock` | `(t: Optional[float])` | 注入虚拟时间；传 `None` 恢复墙钟 |
 | `advance_clock` | `(dt)` | 虚拟时钟前推 `dt` 秒 |
 | `attach_features` | `(**modules) -> Self` | 挂载扩展模块（§4.11）；未知槽位 **MUST** 报错 |
 | `call_feature` | `(slot, method_name, *args, **kwargs)` | 在已挂载模块上调用方法并落 `feature_call` 审计（§4.11） |
 
-> **可选扩展入口。** `sleep_to_next_day` 与 `day_state` 属 §4.12 过夜日结扩展，`emotion_layers` 与 `register_emotion` 属 §4.13 分层情感扩展，均仅主引擎 **MAY** 提供；提供时 **MUST** 满足对应章节的全部要求（§4.12 另需落 `day_rollover` 记录，见 §6.2），未提供时 **MUST NOT** 声称具备该扩展视图。
+> **可选扩展入口。** `sleep_to_next_day` 与 `day_state` 属 §4.12 过夜日结扩展，`emotion_layers` 与 `register_emotion` 属 §4.13 分层情感扩展，`start_sustained` / `update_sustained` / `end_sustained` / `sustained_state` 属 §4.14 持续状态扩展，均仅主引擎 **MAY** 提供；提供时 **MUST** 满足对应章节的全部要求（§4.12 另需落 `day_rollover` 记录，见 §6.2；§4.14 另需落 `sustained_start` / `sustained_update` / `sustained_end` 记录，见 §6.2），未提供时 **MUST NOT** 声称具备该扩展视图。
 
 **时间边界**：单步时间 **MUST** 以 86400 秒（24 h）封顶。
 
@@ -390,6 +444,9 @@ memory_count, expected_count, last_perceived, protective
 | `idle` | 一次 `idle()` 状态结算 |
 | `sleep` | 一次 `sleep()` |
 | `day_rollover` | 一次 `sleep_to_next_day()`（过夜日结，§4.12） |
+| `sustained_start` | 一次 `start_sustained()`（持续状态，§4.14） |
+| `sustained_update` | 一次 `update_sustained()`（持续状态，§4.14） |
+| `sustained_end` | 一次 `end_sustained()`（持续状态，§4.14） |
 | `feature_call` | 一次 `call_feature()` 扩展模块调用（§4.11） |
 | `expect` | 一次 `expect()` |
 | `induce_dissonance` | 一次 `induce_dissonance()` |
@@ -510,8 +567,9 @@ memory_count, expected_count, last_perceived, protective
 
 - 顶层快照键集的增删 **MUST** 提升主版本号（故 1.0.0 相对旧版由 23 / 15 键扩为 30 / 19 键）；
 - 区间收窄 **MUST** 提升主版本号；
-- 新增可选字段 / 新增事件词汇 / 新增可选扩展配置（§4.10、§4.11、§4.12、§4.13）**MAY** 在次版本号内引入。
+- 新增可选字段 / 新增事件词汇 / 新增可选扩展配置（§4.10、§4.11、§4.12、§4.13、§4.14）**MAY** 在次版本号内引入。
 - 1.1.0 相对 1.0.0 的增量：新增 §4.12 过夜日结扩展视图与 §4.13 分层情感扩展视图、四个可选扩展入口（`sleep_to_next_day` / `day_state` / `emotion_layers` / `register_emotion`）、`day_rollover` 事件类型，并修正 `process_event` / `snapshot` 的签名描述；默认快照键集（主 30 / 未成年 19）不变。
+- 1.2.0 相对 1.1.0 的增量：新增 §4.14 持续状态扩展视图、四个可选扩展入口（`start_sustained` / `update_sustained` / `end_sustained` / `sustained_state`）、三个事件类型（`sustained_start` / `sustained_update` / `sustained_end`），并在 `snapshot` 签名中增加 `include_sustained`；默认快照键集（主 30 / 未成年 19）不变。
 
 ---
 
