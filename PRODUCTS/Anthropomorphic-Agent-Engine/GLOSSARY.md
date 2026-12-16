@@ -10,7 +10,7 @@
 |---|---|---|
 | **SPL Pure Core** | SPL 纯内核 | 一个不依赖大模型、不用随机数的「心理状态计算器」。 |
 | **Interoceptive vector** | 内感受向量 | 把外界事件翻译成一组「内心感受」数值（归属感、威胁感……），再喂给内核。 |
-| **Emotion Fluid** | 情绪流体 | 把情绪拆成 8 个可连续变化的量（喜·怒·惧·信任·疏离·紧张·愧疚·羞耻），而不是只有「开心 / 不开心」。 |
+| **Emotion Fluid** | 情绪流体 | 把情绪拆成 8 个可连续变化的量（喜·怒·惧·信任·疏离·张力·愧疚·羞耻），而不是只有「开心 / 不开心」。 |
 | **Continuous-state** | 连续状态 | 情绪像水位一样缓慢涨落，不是非黑即白的开关。 |
 | **Deterministic / Replayable** | 确定性 / 可复现 | 同一串事件跑两遍，结果分毫不差——前提是先注入虚拟时钟。 |
 | **Virtual clock** | 虚拟时钟 | 测试时用一个假的时间源，让「可复现」这句承诺真正成立。不注入就走真实时间，两次结果会不一样。 |
@@ -31,6 +31,9 @@
 | **Delta** | 状态转移归因 | 一次输入造成了哪些字段的多少变化，逐字段记差。 |
 | **Wired / not wired** | 已接入 / 未接入 | 标注某个模块是真的接进内核在跑，还是仅作设计参考。 |
 | **Minor-protection variant** | 未成年人保护变体 | 主引擎的合规改造版：不建模创伤、无防御机制仓，另加合规保护报告。 |
+| **Emotion taxonomy** | 情感分类（基本 / 复合 / 特殊导向） | 本项目的概念约定，不属规范性契约：基本情感是 `fluid` 八维这类由事件直接引发的状态；复合情感是由同一轮基本情感与兴奋重算出的派生感受（键集属实现层，公开规范未定义）；特殊导向情感必须依赖导向对象（他人 / 欲望目标 / 规范）才成立，如贪婪与嫉妒，内核未实现，由接入方扩展模块承载。 |
+| **Daily rollover** | 过夜日结 | 睡过一夜后把天数加 1，并留一条当日水位摘要；数值不重置，次日在此基础上继续演化（§4.12，主引擎可选）。 |
+| **Layered affect** | 分层情感 | 把同一时刻的感受拆成六层读出（基础情绪 / 复合情感 / 关系情感 / 生理驱动 / 人格倾向 / 表达控制），并保留最近一次事件的阶段记录；主引擎可选，默认关闭（§4.13）。 |
 
 ## English
 
@@ -59,3 +62,6 @@
 | **Delta** | Per-field attribution of how much each field changed because of one input. |
 | **Wired / not wired** | Marks whether a module actually runs inside the core or exists only as design guidance. |
 | **Minor-protection variant** | A compliance-adapted build: no trauma modelling, no defence compartment, plus a compliance protection report. |
+| **Emotion taxonomy** | The project's conceptual convention, not part of the normative contract: basic emotions are event-driven states such as the eight `fluid` dimensions; compound emotions are derived feelings recomputed from the same round of basic emotions and excitation (their key set is implementation-layer and is not defined by the public specification); special-oriented emotions require an orienting object (another person / a desired goal / a norm) to exist — greed and jealousy belong here — and are not implemented in the core, so integrators carry them in extension modules. |
+| **Daily rollover** | After a night's sleep the day counter increments and one daily water-level summary is appended; values are not reset and the next day continues from the current state (spec 4.12, main engine optional). |
+| **Layered affect** | The feelings of one moment are read out as six layers (basic emotions / compound emotions / relational emotions / physiological drives / personality tendencies / expression control), and the stage record of the most recent event is kept; main engine optional, off by default (spec 4.13). |

@@ -1,6 +1,6 @@
 # Anthropomorphic Agent Engine（AAE）规范（Specification）
 
-> **文档信息**：版本 1.0.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
+> **文档信息**：版本 1.1.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
 > **编制依据**：引擎数据契约（`docs/agent-standard.md`，AAES-2026-001 v1.0.0）与验收方法学（`docs/EVALUATION.md`），二者属实现层文档，不在本公开仓库。
 >
 > **本规范只描述接口契约面**：输入契约、状态契约、引擎入口、审计契约与确定性前提。动力学系数、调参依据与源码级标识符属保密交付物，本规范不予描述——规范回答"必须做到什么"，不回答"我们怎么调的"。
@@ -285,6 +285,54 @@ memory_count, expected_count, last_perceived, protective
 
 **边界**：本配置只解决"已挂载即可观测、可归因"，**不**使扩展模块参与内核动力学。模块输出是否回流进 `fluid` / `mood` 由接入方在 `process_vector` 前置阶段自行决定。要求模块与内核**双向耦合**属改写核心动力学，**MUST NOT** 以本扩展配置的名义声称已实现。
 
+### 4.12 过夜日结扩展视图 **[主 · 可选]**
+
+`sleep_to_next_day(hours=8.0)` 在 §5 的 `sleep(hours)` 连续结算之后把 `day_index` 加 1，并向 `day_summaries` 追加一条当日水位摘要。数值不重置，次日在此基础上继续演化；跨夜过程中已获得的信息与状态延续到次日。
+
+本视图 **MUST NOT** 改变默认契约：
+
+| 要求 | 内容 |
+|---|---|
+| 状态字段 | `day_index: int`（初值 0）、`day_summaries: List[Dict]`（初值空）；每条摘要 **MUST** 含 `day, fluid, mood, energy, fatigue, sleep_debt, self_esteem, memory_count` |
+| 保留上限 | 实现 **MUST** 只保留最近若干条摘要（参考值 30 条），**MUST NOT** 无限增长 |
+| 默认 | 未显式请求时 `snapshot()` **MUST** 保持 §4.1 的键集与键数不变，**MUST NOT** 出现 `day_index` / `day_summaries` |
+| 取用 | 扩展视图 **MUST** 仅由 `day_state()` 或 `snapshot(include_day=True)` 提供 |
+| 键 | 扩展视图在默认键之外**恰好增加两个**顶层键：`day_index` 与 `day_summaries` |
+| 审计 | 一次 `sleep_to_next_day()` **MUST** 先由 `sleep()` 落一条 `sleep` 记录，再落一条 `day_rollover` 记录；后者 `input` **MUST** 含 `hours` 与 `day`，`delta` 为整夜前后默认快照之差 |
+| 非法输入 | `hours` 非有限数或 ≤ 0 时 **MUST NOT** 推进模拟，直接返回当前快照 |
+
+与 §4.10 / §4.11 同时启用时，各扩展键按自身增量叠加。消费者 **MUST NOT** 把本视图当作默认契约解析。本视图仅属主引擎，未成年变体 **MUST NOT** 暴露。
+
+### 4.13 分层情感扩展视图 **[主 · 可选]**
+
+以 `coupling_enabled=True` 构造时，主引擎启用分层情感与多阶段联动。默认关闭；未启用时 `process_event` **MUST NOT** 接受非空 `actor`，`snapshot()` **MUST** 保持 §4.1 的键集与键数不变。
+
+本视图 **MUST NOT** 改变默认契约：
+
+| 要求 | 内容 |
+|---|---|
+| 分层视图 | `snapshot(include_layers=True, actor="")` **MUST** 在默认键之外**恰好增加一个**顶层键 `layers` |
+| 阶段视图 | `snapshot(include_stages=True)` **MUST** 在默认键之外**恰好增加一个**顶层键 `stages` |
+| 读取语义 | 读取 **MUST NOT** 消费预期、**MUST NOT** 结算时间、**MUST NOT** 改写事件历史；`stages` **MUST** 是最近一次事件的深拷贝 |
+| 阶段生命周期 | 首次事件前 `stages` **MUST** 为空对象；`idle` / `sleep` **MUST NOT** 覆写它 |
+| 审计 | 开启联动时 `process_vector` 的核验记录 **MAY** 附加 `stages`；附加时 **MUST** 与 `snapshot(include_stages=True)` 的内容一致 |
+| 未成年变体 | **MUST NOT** 暴露 `coupling_enabled`、分层视图与阶段视图 |
+
+`layers` **MUST** 恰好包含以下六层，层名与子键为强约束：
+
+| 层 | 子键 |
+|---|---|
+| `基础情绪` | `fluid` 的全部键（默认八维；经 `register_emotion` 注册的角色维度 **MUST** 一并出现） |
+| `复合情感` | `欣喜`、`激动`、`忐忑`、`喜忧参半`、`安心`、`委屈` |
+| `关系情感` | `对象`（`actor` 标识；空串表示不归因于特定人物）、`信任`、`依恋` |
+| `生理驱动` | `兴奋`、`疲劳`、`能量`、`睡眠债` |
+| `人格倾向` | `敏感`、`克制`、`温柔`、`韧性` |
+| `表达控制` | `喜形于色`、`迟疑`、`分享意愿` |
+
+`stages` **MUST** 至少包含 `actor`、`event_id`、`input`、`raw_intensity`、`before`、`layers_before`、`surprise`、`perceived`、`defended`、`direct`、`dose`、`rounds`、`layers`、`settled`；`rounds` **MUST** 是按轮次排列的数组，每轮 **MUST** 含 `group_inputs` 与 `state`。阶段记录的内部结构、轮次数与分组名属实现层，本规范不予约束。
+
+**联动配置**：`default_emotion_groups()` **MUST** 每次返回独立配置，按 `组名 -> (来源, 目标) -> 权重` 组织，权重 **MUST** 在 [-1, 1] 内；基础情绪与兴奋 **MAY** 作为来源或目标，复合情感 **MUST** 只能作为来源；新增角色维度 **MUST** 用 `register_emotion(name, baseline)` 注册并显式配置关联边，且 **MUST NOT** 与基础情绪或复合情感重名。自定义 `coupling_gain` **MUST** 是无副作用函数，只读上一轮状态与情境，返回 [0, 1]。所有系数均为实现层，公开规范不予描述。
+
 ---
 
 ## 5. 引擎入口（Normative）
@@ -294,16 +342,22 @@ memory_count, expected_count, last_perceived, protective
 | 方法 | 签名 | 行为 |
 |---|---|---|
 | `process_vector` | `(vector, raw_intensity=1.0, event_id="")` | 施加内感受向量；改变状态；追加核验记录 |
-| `process_event` | `(event, intensity=1.0)` | 经人格层映射后转 `process_vector` |
+| `process_event` | `(event, intensity=1.0, *, uncertainty=0.0, actor="")` | 经人格层映射后转 `process_vector`；`uncertainty` 仅用于开启联动（§4.13）的 `lottery_win`；非空 `actor` **MUST** 先开启联动 |
 | `idle` | `(seconds)` | 推进 `seconds` 秒无外部刺激的时间 |
 | `sleep` | `(hours)` | 睡眠债清除、梦境情绪加工、恐惧消退、能量恢复、醒来重置 |
+| `sleep_to_next_day` | `(hours=8.0) -> Dict` | 过夜日结（§4.12，主引擎可选）：`sleep(hours)` 后 `day_index` +1、追加日结摘要、落 `day_rollover` 审计；默认键集不变 |
+| `day_state` | `() -> Dict` | 读取 `day_index` 与 `day_summaries`（不推进模拟） |
+| `emotion_layers` | `(actor="") -> Dict` | 读取当前六层视图（§4.13，主引擎可选） |
+| `register_emotion` | `(name, baseline=0.0)` | 注册角色专属情绪维度（§4.13，主引擎可选）；**MUST NOT** 与基础情绪或复合情感重名 |
 | `expect` | `(event_id, valence, confidence=0.5)` | 登记未来事件预期 |
 | `induce_dissonance` | `(magnitude, belief_domain="")` | 注入信念-行为冲突 |
-| `snapshot` | `(include_features: bool = False) -> Dict` | 返回 §4 定义的完整状态；置 `True` 时追加 §4.11 的聚合视图 |
+| `snapshot` | `(include_features=False, *, include_stages=False, include_layers=False, actor="", include_day=False) -> Dict` | 返回 §4 定义的完整状态；各开关分别追加 §4.11 的 `features`、§4.13 的 `stages` / `layers`、§4.12 的 `day_index` / `day_summaries`；默认键集不变 |
 | `set_clock` | `(t: Optional[float])` | 注入虚拟时间；传 `None` 恢复墙钟 |
 | `advance_clock` | `(dt)` | 虚拟时钟前推 `dt` 秒 |
 | `attach_features` | `(**modules) -> Self` | 挂载扩展模块（§4.11）；未知槽位 **MUST** 报错 |
 | `call_feature` | `(slot, method_name, *args, **kwargs)` | 在已挂载模块上调用方法并落 `feature_call` 审计（§4.11） |
+
+> **可选扩展入口。** `sleep_to_next_day` 与 `day_state` 属 §4.12 过夜日结扩展，`emotion_layers` 与 `register_emotion` 属 §4.13 分层情感扩展，均仅主引擎 **MAY** 提供；提供时 **MUST** 满足对应章节的全部要求（§4.12 另需落 `day_rollover` 记录，见 §6.2），未提供时 **MUST NOT** 声称具备该扩展视图。
 
 **时间边界**：单步时间 **MUST** 以 86400 秒（24 h）封顶。
 
@@ -335,6 +389,7 @@ memory_count, expected_count, last_perceived, protective
 | `process_vector` | 每次向量施加 |
 | `idle` | 一次 `idle()` 状态结算 |
 | `sleep` | 一次 `sleep()` |
+| `day_rollover` | 一次 `sleep_to_next_day()`（过夜日结，§4.12） |
 | `feature_call` | 一次 `call_feature()` 扩展模块调用（§4.11） |
 | `expect` | 一次 `expect()` |
 | `induce_dissonance` | 一次 `induce_dissonance()` |
@@ -455,7 +510,8 @@ memory_count, expected_count, last_perceived, protective
 
 - 顶层快照键集的增删 **MUST** 提升主版本号（故 1.0.0 相对旧版由 23 / 15 键扩为 30 / 19 键）；
 - 区间收窄 **MUST** 提升主版本号；
-- 新增可选字段 / 新增事件词汇 / 新增可选扩展配置（§4.10、§4.11）**MAY** 在次版本号内引入。
+- 新增可选字段 / 新增事件词汇 / 新增可选扩展配置（§4.10、§4.11、§4.12、§4.13）**MAY** 在次版本号内引入。
+- 1.1.0 相对 1.0.0 的增量：新增 §4.12 过夜日结扩展视图与 §4.13 分层情感扩展视图、四个可选扩展入口（`sleep_to_next_day` / `day_state` / `emotion_layers` / `register_emotion`）、`day_rollover` 事件类型，并修正 `process_event` / `snapshot` 的签名描述；默认快照键集（主 30 / 未成年 19）不变。
 
 ---
 

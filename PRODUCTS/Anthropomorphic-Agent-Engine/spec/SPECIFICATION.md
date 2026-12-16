@@ -1,6 +1,6 @@
 # Anthropomorphic Agent Engine (AAE) — Specification
 
-> **Document info**: Version 1.0.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
+> **Document info**: Version 1.1.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
 > **Basis**: the engine data contract (`docs/agent-standard.md`, AAES-2026-001 v1.0.0) and acceptance methodology (`docs/EVALUATION.md`); both are implementation-layer documents and are not in this public repository.
 >
 > **This specification describes the interface contract surface only**: input contract, state contract, engine entry points, audit contract, and determinism preconditions. Dynamic coefficients, tuning rationale, and source-level identifiers are confidential deliverables and are not described here — a specification answers "what must hold", not "how we tuned it".
@@ -285,6 +285,54 @@ Extension module dynamics do not pass through the core entry points, therefore:
 
 **Boundary**: this configuration only makes attached modules observable and attributable; it does **not** make them participate in core dynamics. Whether module output flows back into `fluid` / `mood` is decided by the integrator in a pre-`process_vector` stage. Requiring bidirectional coupling with the core is a rewrite of core dynamics and **MUST NOT** be claimed under this configuration.
 
+### 4.12 Daily-Rollover Extension View **[main · optional]**
+
+`sleep_to_next_day(hours=8.0)` runs the §5 `sleep(hours)` continuous settlement, then increments `day_index` by 1 and appends one daily water-level summary to `day_summaries`. Values are not reset: the next day continues from the current state, and information and state acquired across the night carry over.
+
+This view **MUST NOT** change the default contract:
+
+| Requirement | Content |
+|---|---|
+| State fields | `day_index: int` (initial 0), `day_summaries: List[Dict]` (initially empty); each summary **MUST** contain `day, fluid, mood, energy, fatigue, sleep_debt, self_esteem, memory_count` |
+| Retention cap | The implementation **MUST** keep only the most recent summaries (reference value 30) and **MUST NOT** grow without bound |
+| Default | Without an explicit request, `snapshot()` **MUST** keep the §4.1 key set and count unchanged and **MUST NOT** contain `day_index` / `day_summaries` |
+| Access | The extension view **MUST** be provided only by `day_state()` or `snapshot(include_day=True)` |
+| Keys | The view adds **exactly two** top-level keys beyond the default keys: `day_index` and `day_summaries` |
+| Audit | One `sleep_to_next_day()` **MUST** first write one `sleep` record via `sleep()`, then one `day_rollover` record whose `input` **MUST** contain `hours` and `day`, with `delta` being the difference between the default snapshots before and after the night |
+| Invalid input | When `hours` is non-finite or ≤ 0 the implementation **MUST NOT** advance the simulation and **MUST** return the current snapshot |
+
+When enabled together with §4.10 / §4.11, each extension adds its own increment. Consumers **MUST NOT** parse this view as the default contract. This view belongs to the main engine only; the minor variant **MUST NOT** expose it.
+
+### 4.13 Layered-Affect Extension Views **[main · optional]**
+
+When constructed with `coupling_enabled=True`, the main engine enables layered affect and multi-stage coupling. The default is off; when not enabled, `process_event` **MUST NOT** accept a non-empty `actor` and `snapshot()` **MUST** keep the §4.1 key set and count unchanged.
+
+These views **MUST NOT** change the default contract:
+
+| Requirement | Content |
+|---|---|
+| Layer view | `snapshot(include_layers=True, actor="")` **MUST** add **exactly one** top-level key, `layers`, beyond the default keys |
+| Stage view | `snapshot(include_stages=True)` **MUST** add **exactly one** top-level key, `stages`, beyond the default keys |
+| Read semantics | Reading **MUST NOT** consume expectations, **MUST NOT** settle time and **MUST NOT** rewrite event history; `stages` **MUST** be a deep copy of the most recent event |
+| Stage lifecycle | Before the first event `stages` **MUST** be an empty object; `idle` / `sleep` **MUST NOT** overwrite it |
+| Audit | When coupling is enabled, a `process_vector` record **MAY** carry `stages`; when it does, it **MUST** equal the content of `snapshot(include_stages=True)` |
+| Minor variant | **MUST NOT** expose `coupling_enabled`, the layer view or the stage view |
+
+`layers` **MUST** contain exactly the following six layers; layer names and sub-keys are strong constraints:
+
+| Layer | Sub-keys |
+|---|---|
+| `基础情绪` (basic emotions) | every key of `fluid` (the default eight dimensions; role dimensions registered via `register_emotion` **MUST** appear as well) |
+| `复合情感` (compound emotions) | `欣喜`, `激动`, `忐忑`, `喜忧参半`, `安心`, `委屈` |
+| `关系情感` (relational emotions) | `对象` (the `actor` identifier; an empty string means the feeling is not attributed to a specific person), `信任`, `依恋` |
+| `生理驱动` (physiological drives) | `兴奋`, `疲劳`, `能量`, `睡眠债` |
+| `人格倾向` (personality tendencies) | `敏感`, `克制`, `温柔`, `韧性` |
+| `表达控制` (expression control) | `喜形于色`, `迟疑`, `分享意愿` |
+
+`stages` **MUST** contain at least `actor`, `event_id`, `input`, `raw_intensity`, `before`, `layers_before`, `surprise`, `perceived`, `defended`, `direct`, `dose`, `rounds`, `layers` and `settled`; `rounds` **MUST** be an array ordered by round and each round **MUST** contain `group_inputs` and `state`. The internal structure of the stage record, the number of rounds and the group names are implementation-layer and are not constrained here.
+
+**Coupling configuration**: `default_emotion_groups()` **MUST** return an independent configuration on every call, organised as `group name -> (source, target) -> weight`, with weights in [-1, 1]; basic emotions and excitation **MAY** act as source or target, while compound emotions **MUST** act as source only; a new role dimension **MUST** be registered with `register_emotion(name, baseline)` and have its edges configured explicitly, and **MUST NOT** collide with a basic or compound emotion name. A custom `coupling_gain` **MUST** be a side-effect-free function that only reads the previous round's state and the context and returns a value in [0, 1]. All coefficients are implementation-layer and are not described here.
+
 ---
 
 ## 5. Engine Entry Points (Normative)
@@ -294,16 +342,22 @@ A conforming implementation **MUST** expose:
 | Method | Signature | Behaviour |
 |---|---|---|
 | `process_vector` | `(vector, raw_intensity=1.0, event_id="")` | Apply an interoceptive vector; change state; append an audit record |
-| `process_event` | `(event, intensity=1.0)` | Map through the persona layer, then delegate to `process_vector` |
+| `process_event` | `(event, intensity=1.0, *, uncertainty=0.0, actor="")` | Map through the persona layer, then delegate to `process_vector`; `uncertainty` applies only to `lottery_win` with coupling enabled (§4.13); a non-empty `actor` **MUST** require coupling to be enabled |
 | `idle` | `(seconds)` | Advance `seconds` of time with no external stimulus |
 | `sleep` | `(hours)` | Sleep-debt clearance, dream emotion processing, fear extinction, energy recovery, wake reset |
+| `sleep_to_next_day` | `(hours=8.0) -> Dict` | Daily rollover (§4.12, main engine optional): after `sleep(hours)`, `day_index` +1, append a daily summary, write a `day_rollover` audit record; default key set unchanged |
+| `day_state` | `() -> Dict` | Read `day_index` and `day_summaries` (does not advance the simulation) |
+| `emotion_layers` | `(actor="") -> Dict` | Read the current six-layer view (§4.13, main engine optional) |
+| `register_emotion` | `(name, baseline=0.0)` | Register a role-specific emotion dimension (§4.13, main engine optional); **MUST NOT** collide with a basic or compound emotion name |
 | `expect` | `(event_id, valence, confidence=0.5)` | Register anticipation of a future event |
 | `induce_dissonance` | `(magnitude, belief_domain="")` | Inject a belief-behaviour conflict |
-| `snapshot` | `(include_features: bool = False) -> Dict` | Return the complete state defined in §4; `True` appends the §4.11 aggregate view |
+| `snapshot` | `(include_features=False, *, include_stages=False, include_layers=False, actor="", include_day=False) -> Dict` | Return the complete state defined in §4; each switch appends respectively `features` (§4.11), `stages` / `layers` (§4.13) or `day_index` / `day_summaries` (§4.12); the default key set is unchanged |
 | `set_clock` | `(t: Optional[float])` | Inject virtual time; pass `None` to restore wall clock |
 | `advance_clock` | `(dt)` | Advance the virtual clock by `dt` seconds |
 | `attach_features` | `(**modules) -> Self` | Attach extension modules (§4.11); unknown slots **MUST** raise |
 | `call_feature` | `(slot, method_name, *args, **kwargs)` | Invoke a method on an attached module and write a `feature_call` audit record (§4.11) |
+
+> **Optional extension entry points.** `sleep_to_next_day` and `day_state` belong to the §4.12 daily-rollover extension; `emotion_layers` and `register_emotion` belong to the §4.13 layered-affect extension. Only the main engine **MAY** provide them. When provided they **MUST** satisfy every requirement of the corresponding section (§4.12 additionally **MUST** write a `day_rollover` record, see §6.2); when not provided the implementation **MUST NOT** claim the extension view.
 
 **Time bound**: a single step **MUST** be capped at 86400 seconds (24 h).
 
@@ -335,6 +389,7 @@ Each audit record is one line of JSON (JSONL). The envelope **MUST** contain:
 | `process_vector` | Each vector application |
 | `idle` | One `idle()` state settlement |
 | `sleep` | One `sleep()` call |
+| `day_rollover` | One `sleep_to_next_day()` call (daily rollover, §4.12) |
 | `feature_call` | One `call_feature()` extension-module call (§4.11) |
 | `expect` | One `expect()` call |
 | `induce_dissonance` | One `induce_dissonance()` call |
@@ -455,7 +510,8 @@ The conformance baseline and the object under acceptance are **same-origin**. Th
 
 - Adding or removing top-level snapshot keys **MUST** bump the major version;
 - Narrowing a range **MUST** bump the major version;
-- New optional fields or new event vocabulary **MAY** be introduced in a minor version.
+- New optional fields, new event vocabulary or new optional extension configurations (spec 4.10, 4.11, 4.12, 4.13) **MAY** be introduced in a minor version.
+- Increments of 1.1.0 over 1.0.0: the new §4.12 daily-rollover extension view and §4.13 layered-affect extension views, four optional extension entry points (`sleep_to_next_day` / `day_state` / `emotion_layers` / `register_emotion`), the `day_rollover` event type, and corrected signature descriptions for `process_event` / `snapshot`; the default snapshot key sets (main 30 / minor 19) are unchanged.
 
 ---
 

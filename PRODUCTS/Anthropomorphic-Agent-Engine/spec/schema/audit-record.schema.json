@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nohnlins.com/spec/aae/audit-record.schema.json",
   "title": "AAE Audit Record (one JSONL line)",
-  "description": "Audit contract. Each record is one line of JSON. Every record MUST carry input parameters, the resulting state summary, and the delta attribution defined by the normative algorithm. An `llm_call` record MUST additionally carry the fields in $defs.llmCallExtra.",
+  "description": "Audit contract. Each record is one line of JSON. Every record MUST carry input parameters, the resulting state summary, and the delta attribution defined by the normative algorithm. An `llm_call` record MUST additionally carry the fields in $defs.llmCallExtra. When layered affect is enabled (spec 4.13), a `process_vector` record MAY additionally carry `stages`, which MUST equal the content of `snapshot(include_stages=True)`.",
   "type": "object",
   "required": ["seq", "ts", "engine", "session", "event", "input", "snapshot", "delta"],
   "properties": {
@@ -25,7 +25,10 @@
     "eventType": {
       "enum": [
         "process_vector",
+        "idle",
         "sleep",
+        "day_rollover",
+        "feature_call",
         "expect",
         "induce_dissonance",
         "llm_call",

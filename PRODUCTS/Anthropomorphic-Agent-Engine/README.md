@@ -18,10 +18,11 @@ This folder is its **public specification layer**: anyone may read the contract,
 **Open** — the *shape* of the interface:
 
 - Input contract: interoceptive vector fields and ranges, narrative event vocabulary
-- State contract: snapshot top-level key sets (main 30 / minor 19, plus two optional extension configurations: the AAE-A baseline and the `features` aggregate view), `fluid` 8 keys, `mood` 3 keys, scalar ranges
-- Engine entry points: signatures and behaviour of 9 methods
+- State contract: snapshot top-level key sets (main 30 / minor 19, plus four optional extensions: the AAE-A baseline, the `features` aggregate view, the daily-rollover `day` view and the layered-affect `layers` / `stages` views), `fluid` 8 keys, `mood` 3 keys, scalar ranges
+- Engine entry points: signatures and behaviour of 15 methods (4 of which belong to the optional spec 4.12 / 4.13 extensions)
 - Audit contract: JSONL envelope, event types, `delta` attribution algorithm
 - Determinism preconditions: determinism condition, mood-dynamics form, clock-injection precondition
+- Conceptual convention: the emotion taxonomy (basic / compound / special-oriented) is documented in [`GLOSSARY.md`](./GLOSSARY.md) and is not part of the normative contract
 
 **Not open** — the *feel* of the implementation:
 

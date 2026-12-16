@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://nohnlins.com/spec/aae/snapshot.schema.json",
   "title": "AAE Agent State Snapshot",
-  "description": "Conformance-critical state contract for the Anthropomorphic Agent Engine. Two variants are defined: [main] (30 top-level keys) and [minor] (19 top-level keys), as of spec 1.0.0. Key names and key counts are strong constraints: neither may change without a major version bump. Two optional extensions are defined but MUST NOT alter the default key set: AAE-A (spec 4.10) and the feature aggregate view (spec 4.11). Unknown extra keys are tolerated (ignored by the core) but MUST NOT be claimed to have any effect. Dynamic coefficients and tuning rationale are out of scope for this contract.",
+  "description": "Conformance-critical state contract for the Anthropomorphic Agent Engine. Two variants are defined: [main] (30 top-level keys) and [minor] (19 top-level keys), as of spec 1.1.0 (default key set unchanged since 1.0.0). Key names and key counts are strong constraints: neither may change without a major version bump. Four optional extensions are defined but MUST NOT alter the default key set: AAE-A (spec 4.10), the feature aggregate view (spec 4.11), the daily-rollover day view (spec 4.12) and the layered-affect views (spec 4.13). Unknown extra keys are tolerated (ignored by the core) but MUST NOT be claimed to have any effect. Dynamic coefficients and tuning rationale are out of scope for this contract.",
   "oneOf": [
     { "$ref": "#/$defs/mainSnapshot" },
     { "$ref": "#/$defs/minorSnapshot" }
@@ -110,9 +110,144 @@
       "description": "The most recently perceived interoceptive vector (pure-output quantity).",
       "additionalProperties": { "type": "number" }
     },
+    "daySummaries": {
+      "type": "array",
+      "description": "Optional daily-rollover view (spec 4.12, main variant only). Present ONLY via snapshot(include_day=True) or day_state(). Each entry is one day's water-level summary; implementations keep only the most recent entries (reference cap 30) and MUST NOT grow without bound.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "day": { "type": "integer", "minimum": 1 },
+          "fluid": { "$ref": "#/$defs/fluid" },
+          "mood": { "$ref": "#/$defs/mood" },
+          "energy": { "type": "number", "minimum": 0, "maximum": 100 },
+          "fatigue": { "$ref": "#/$defs/unit" },
+          "sleep_debt": { "$ref": "#/$defs/unit" },
+          "self_esteem": { "type": "number", "minimum": 0.05, "maximum": 0.95 },
+          "memory_count": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["day", "fluid", "mood", "energy", "fatigue", "sleep_debt", "self_esteem", "memory_count"],
+        "additionalProperties": false
+      }
+    },
+    "emotionLayers": {
+      "type": "object",
+      "description": "Optional layered-affect view (spec 4.13, main variant only). Present ONLY when snapshot(include_layers=True). MUST contain exactly the six layers below.",
+      "properties": {
+        "基础情绪": {
+          "type": "object",
+          "description": "Every key of `fluid`; role dimensions registered via register_emotion appear as well.",
+          "properties": {
+            "喜悦": { "$ref": "#/$defs/unit" },
+            "愤怒": { "$ref": "#/$defs/unit" },
+            "恐惧": { "$ref": "#/$defs/unit" },
+            "信任": { "$ref": "#/$defs/unit" },
+            "疏离": { "$ref": "#/$defs/unit" },
+            "张力": { "$ref": "#/$defs/unit" },
+            "愧疚": { "$ref": "#/$defs/unit" },
+            "羞耻": { "$ref": "#/$defs/unit" }
+          },
+          "required": ["喜悦", "愤怒", "恐惧", "信任", "疏离", "张力", "愧疚", "羞耻"],
+          "additionalProperties": { "$ref": "#/$defs/unit" }
+        },
+        "复合情感": {
+          "type": "object",
+          "properties": {
+            "欣喜": { "$ref": "#/$defs/unit" },
+            "激动": { "$ref": "#/$defs/unit" },
+            "忐忑": { "$ref": "#/$defs/unit" },
+            "喜忧参半": { "$ref": "#/$defs/unit" },
+            "安心": { "$ref": "#/$defs/unit" },
+            "委屈": { "$ref": "#/$defs/unit" }
+          },
+          "required": ["欣喜", "激动", "忐忑", "喜忧参半", "安心", "委屈"],
+          "additionalProperties": false
+        },
+        "关系情感": {
+          "type": "object",
+          "properties": {
+            "对象": { "type": "string" },
+            "信任": { "$ref": "#/$defs/unit" },
+            "依恋": { "$ref": "#/$defs/unit" }
+          },
+          "required": ["对象", "信任", "依恋"],
+          "additionalProperties": false
+        },
+        "生理驱动": {
+          "type": "object",
+          "properties": {
+            "兴奋": { "$ref": "#/$defs/unit" },
+            "疲劳": { "$ref": "#/$defs/unit" },
+            "能量": { "type": "number", "minimum": 0, "maximum": 100 },
+            "睡眠债": { "$ref": "#/$defs/unit" }
+          },
+          "required": ["兴奋", "疲劳", "能量", "睡眠债"],
+          "additionalProperties": false
+        },
+        "人格倾向": {
+          "type": "object",
+          "properties": {
+            "敏感": { "$ref": "#/$defs/unit" },
+            "克制": { "$ref": "#/$defs/unit" },
+            "温柔": { "$ref": "#/$defs/unit" },
+            "韧性": { "$ref": "#/$defs/unit" }
+          },
+          "required": ["敏感", "克制", "温柔", "韧性"],
+          "additionalProperties": false
+        },
+        "表达控制": {
+          "type": "object",
+          "properties": {
+            "喜形于色": { "$ref": "#/$defs/unit" },
+            "迟疑": { "$ref": "#/$defs/unit" },
+            "分享意愿": { "$ref": "#/$defs/unit" }
+          },
+          "required": ["喜形于色", "迟疑", "分享意愿"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["基础情绪", "复合情感", "关系情感", "生理驱动", "人格倾向", "表达控制"],
+      "additionalProperties": false
+    },
+    "eventStages": {
+      "description": "Optional stage view of the most recent event (spec 4.13, main variant only). Present ONLY when snapshot(include_stages=True). An empty object before the first event; after an event it MUST contain at least the keys listed below. The internal structure of each stage, the number of rounds and the group names are implementation-layer and are not constrained here.",
+      "oneOf": [
+        { "type": "object", "maxProperties": 0 },
+        {
+          "type": "object",
+          "properties": {
+            "actor": { "type": "string" },
+            "event_id": { "type": "string" },
+            "input": { "type": "object" },
+            "raw_intensity": { "type": "number" },
+            "before": { "type": "object" },
+            "layers_before": { "$ref": "#/$defs/emotionLayers" },
+            "surprise": { "type": "number" },
+            "perceived": { "type": "object" },
+            "defended": { "type": "object" },
+            "direct": { "type": "object" },
+            "dose": { "type": "number" },
+            "rounds": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["group_inputs", "state"],
+                "properties": {
+                  "group_inputs": { "type": "object" },
+                  "state": { "type": "object" }
+                }
+              }
+            },
+            "layers": { "$ref": "#/$defs/emotionLayers" },
+            "settled": { "type": "object" }
+          },
+          "required": ["actor", "event_id", "input", "raw_intensity", "before", "layers_before", "surprise", "perceived", "defended", "direct", "dose", "rounds", "layers", "settled"],
+          "additionalProperties": true
+        }
+      ]
+    },
     "mainSnapshot": {
       "type": "object",
-      "description": "[main] variant snapshot — 30 top-level keys (1.0.0). Optional: `features` (spec 4.11) and the AAE-A baseline extension (spec 4.10), each adding at most one further top-level key.",
+      "description": "[main] variant snapshot — 30 top-level keys (1.0.0). Optional: `features` (spec 4.11, one further key), the AAE-A baseline extension (spec 4.10, two further keys), the daily-rollover day view (spec 4.12, the two further keys `day_index` and `day_summaries`) and the layered-affect views (spec 4.13, the two further keys `layers` and `stages`).",
       "properties": {
         "fluid": { "$ref": "#/$defs/fluid" },
         "mood": { "$ref": "#/$defs/mood" },
@@ -146,7 +281,11 @@
         "total_tokens": { "type": "integer", "minimum": 0 },
         "features": { "$ref": "#/$defs/features" },
         "baseline_adaptation": { "type": "boolean", "const": true },
-        "fluid_baseline": { "$ref": "#/$defs/fluidTarget" }
+        "fluid_baseline": { "$ref": "#/$defs/fluidTarget" },
+        "day_index": { "type": "integer", "minimum": 0 },
+        "day_summaries": { "$ref": "#/$defs/daySummaries" },
+        "layers": { "$ref": "#/$defs/emotionLayers" },
+        "stages": { "$ref": "#/$defs/eventStages" }
       },
       "required": [
         "fluid", "mood", "self_esteem", "energy", "fatigue", "excitation",
