@@ -1,6 +1,6 @@
 # Anthropomorphic Agent Engine (AAE) — Specification
 
-> **Document info**: Version 1.3.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
+> **Document info**: Version 1.3.1 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
 > **Basis**: the engine data contract (`docs/agent-standard.md`, AAES-2026-001 v1.0.0) and acceptance methodology (`docs/EVALUATION.md`); both are implementation-layer documents and are not in this public repository.
 >
 > **This specification describes the interface contract surface only**: input contract, state contract, engine entry points, audit contract, and determinism preconditions. Dynamic coefficients, tuning rationale, and source-level identifiers are confidential deliverables and are not described here — a specification answers "what must hold", not "how we tuned it".
@@ -230,7 +230,7 @@ This variant **MUST NOT** contain a `trauma_state` field and **MUST NOT** contai
 | `sleep_debt` | [0, 1] | 0.0 | Accumulated sleep debt |
 | `arousal_recent` | [0, 1] | 0.0 | Slow memory of recent event arousal; drives mood relaxation rate |
 | `time_compress_base` | [0, 1] | 1.0 | Time-compression base; decays under sustained settling, determines effective step length |
-| `dynamic_viscosity` | [1, ∞) | 1.0 | Psychological viscosity; denominator of the psychological time step |
+| `dynamic_viscosity` | [0.02, 1.5] | 0.1 | Psychological viscosity; denominator of the psychological time step |
 | `psy_dilation` | [0, 1] | 0.0 | Psychological time dilation; numerator term of the step |
 | `fluid_target` | see §4.10 | follows baseline | Emotion convergence target (8-dimensional object, not a scalar) |
 
@@ -591,6 +591,7 @@ The conformance baseline and the object under acceptance are **same-origin**. Th
 - Adding or removing top-level snapshot keys **MUST** bump the major version;
 - Narrowing a range **MUST** bump the major version;
 - New optional fields, new event vocabulary or new optional extension configurations (spec 4.10, 4.11, 4.12, 4.13, 4.14) **MAY** be introduced in a minor version.
+- 1.3.1 corrects the documented initial value and inclusive bounds of `dynamic_viscosity` for both variants to match the reference core. The snapshot field set and runtime behavior are unchanged.
 - Increments of 1.3.0 over 1.2.0: optional per-state profiles in §4.14, with versioned per-channel curves, scalar rates and per-channel aftereffects. The default snapshot key sets and sustained-state behavior are unchanged.
 - Increments of 1.2.0 over 1.1.0: the new §4.14 sustained-state extension view, four optional extension entry points (`start_sustained` / `update_sustained` / `end_sustained` / `sustained_state`), three event types (`sustained_start` / `sustained_update` / `sustained_end`), and `include_sustained` added to the `snapshot` signature; the default snapshot key sets (main 30 / minor 19) are unchanged.
 - Increments of 1.1.0 over 1.0.0: the new §4.12 daily-rollover extension view and §4.13 layered-affect extension views, four optional extension entry points (`sleep_to_next_day` / `day_state` / `emotion_layers` / `register_emotion`), the `day_rollover` event type, and corrected signature descriptions for `process_event` / `snapshot`; the default snapshot key sets (main 30 / minor 19) are unchanged.

@@ -1,6 +1,6 @@
 # Anthropomorphic Agent Engine（AAE）规范（Specification）
 
-> **文档信息**：版本 1.3.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
+> **文档信息**：版本 1.3.1（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
 > **编制依据**：引擎数据契约（`docs/agent-standard.md`，AAES-2026-001 v1.0.0）与验收方法学（`docs/EVALUATION.md`），二者属实现层文档，不在本公开仓库。
 >
 > **本规范只描述接口契约面**：输入契约、状态契约、引擎入口、审计契约与确定性前提。动力学系数、调参依据与源码级标识符属保密交付物，本规范不予描述——规范回答"必须做到什么"，不回答"我们怎么调的"。
@@ -230,7 +230,7 @@ memory_count, expected_count, last_perceived, protective
 | `sleep_debt` | [0, 1] | 0.0 | 累积睡眠亏欠 |
 | `arousal_recent` | [0, 1] | 0.0 | 近期事件唤醒的慢记忆；驱动心境松弛速率 |
 | `time_compress_base` | [0, 1] | 1.0 | 时间压缩基量；随连续结算衰减，决定单步有效时长 |
-| `dynamic_viscosity` | [1, ∞) | 1.0 | 心理黏度；心理时间步长的分母 |
+| `dynamic_viscosity` | [0.02, 1.5] | 0.1 | 心理黏度；心理时间步长的分母 |
 | `psy_dilation` | [0, 1] | 0.0 | 心理时间膨胀；步长的分子项 |
 | `fluid_target` | 见 §4.10 | 随基线 | 情绪收敛靶标（8 维对象，非标量） |
 
@@ -594,6 +594,7 @@ memory_count, expected_count, last_perceived, protective
 - 区间收窄 **MUST** 提升主版本号；
 - 新增可选字段 / 新增事件词汇 / 新增可选扩展配置（§4.10、§4.11、§4.12、§4.13、§4.14）**MAY** 在次版本号内引入。
 - 1.1.0 相对 1.0.0 的增量：新增 §4.12 过夜日结扩展视图与 §4.13 分层情感扩展视图、四个可选扩展入口（`sleep_to_next_day` / `day_state` / `emotion_layers` / `register_emotion`）、`day_rollover` 事件类型，并修正 `process_event` / `snapshot` 的签名描述；默认快照键集（主 30 / 未成年 19）不变。
+- 1.3.1 校正主引擎和未成年变体的 `dynamic_viscosity` 初值及闭区间，使其与参考核心一致。快照键集和运行行为保持原样。
 - 1.3.0 相对 1.2.0 的增量：§4.14 增加按情境选择的可选配置，支持逐通道版本化曲线、标量变化率和余效；默认快照键集和原持续状态行为不变。
 - 1.2.0 相对 1.1.0 的增量：新增 §4.14 持续状态扩展视图、四个可选扩展入口（`start_sustained` / `update_sustained` / `end_sustained` / `sustained_state`）、三个事件类型（`sustained_start` / `sustained_update` / `sustained_end`），并在 `snapshot` 签名中增加 `include_sustained`；默认快照键集（主 30 / 未成年 19）不变。
 
