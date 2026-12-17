@@ -1,6 +1,6 @@
 # Anthropomorphic Agent Engine（AAE）规范（Specification）
 
-> **文档信息**：版本 1.2.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
+> **文档信息**：版本 1.3.0（草案）｜状态：Draft for evaluation｜编制：NOHN AI TECHNOLOGY PTE. LTD.
 > **编制依据**：引擎数据契约（`docs/agent-standard.md`，AAES-2026-001 v1.0.0）与验收方法学（`docs/EVALUATION.md`），二者属实现层文档，不在本公开仓库。
 >
 > **本规范只描述接口契约面**：输入契约、状态契约、引擎入口、审计契约与确定性前提。动力学系数、调参依据与源码级标识符属保密交付物，本规范不予描述——规范回答"必须做到什么"，不回答"我们怎么调的"。
@@ -359,18 +359,18 @@ memory_count, expected_count, last_perceived, protective
 | `started_at` | float | 起始时间戳 |
 | `label` | string | 调用方说明，可为空串 |
 
-`aftereffects` **MUST** 是数组，每项 **MUST** 含 `state_id`、`valence`、`amplitude`、`elapsed`、`label`。
+`aftereffects` **MUST** 为数组。默认余效项 **MUST** 含 `state_id`、`valence`、`amplitude`、`elapsed` 和 `label`。
 
 **入口**（均仅在主引擎、且仅在启用本扩展时 **MAY** 提供）：
 
 | 入口 | 签名 | 要求 |
 |---|---|---|
-| `start_sustained` | `(state_id, valence, intensity=1.0, label="")` | `state_id` 重复、参数越界或非有限数、活跃数超上限时 **MUST** 抛错 |
+| `start_sustained` | `(state_id, valence, intensity=1.0, label="", *, profile_id=None, profile_version=1)` | `state_id` 重复、参数越界或非有限数、活跃数超上限时 **MUST** 抛错 |
 | `update_sustained` | `(state_id, *, valence=None, intensity=None)` | 调整效价或强度；`dose` 与 `elapsed` **MUST NOT** 被重置 |
 | `end_sustained` | `(state_id)` | 结束并转入残留，**MUST** 返回含 `state_id`、`dose`、`elapsed`、`aftereffect` 的对象 |
 | `sustained_state` | `()` | 只读返回 `{active, aftereffects}`，**MUST NOT** 推进模拟 |
 
-**动力学要求**（形式已定，系数属实现层）：
+**默认动力学要求**（个性化配置另见下节）：
 
 1. **剂量累积**：`dose` **MUST** 按 `intensity × dt` 随真实经过时间累积，且 **MUST** 在靶标重建之前结算——否则本步位移读不到本步剂量。
 2. **饱和**：位移幅值 **MUST** 对剂量饱和（短情境近似线性、长情境封顶），**MUST NOT** 随剂量无限增长。
@@ -378,6 +378,31 @@ memory_count, expected_count, last_perceived, protective
 4. **叠加钳制**：多个同时活跃的状态 **MUST** 按维度求和后整体钳制在硬上限内，**MUST NOT** 因状态数量增多而突破上限。
 5. **残留**：`end_sustained` **MUST** 把实际到达的饱和幅度按固定比例转为残留；残留 **MUST** 随时间指数衰减并在低于下限后清除；剂量接近于零时 **MUST NOT** 留下可观残留。
 6. **确定性**：全部运算 **MUST** 为纯算术，无随机、无采样；重放同一 `start / update / end / idle` 序列 **MUST** 得到同一轨迹。
+
+#### 可选个性化配置
+
+本节定义可选的个性化契约。只实现上述默认配置的引擎仍符合默认扩展契约。宣称支持个性化配置的实现须符合以下要求。
+
+**注册与选择。** 角色按 `(profile_id, profile_version)` 注册配置。配置包含目标偏移通道、可选的标量变化率通道、余效比例和半衰期。实现通过 `start_sustained(..., *, profile_id=None, profile_version=1)` 选择配置。省略 `profile_id` 时，上述默认公式、接口返回和快照结构保持原样。配置未知、通道未声明、参数非法或曲线未注册时，须拒绝登记。同一 ID 和版本不得改写定义。已开始的情境采用登记时解析出的配置，`update_sustained` 可以修改效价或强度并保留剂量。
+
+**通道与曲线。** 每个通道分别声明有符号权重、曲线 ID、曲线版本和参数。目标偏移通道指向角色声明的情绪靶标，权重绝对值不得超过 0.35。标量通道由角色显式声明字段及有限上下界，权重绝对值不得超过 1.0，单位为每小时变化率。曲线读取经过秒数、累计剂量、效价、强度及配置参数，输出有限的 `[-1, 1]` 系数。通道贡献为「权重 × 曲线系数 × 效价 × 强度」。因此同一情境可以同时提高一个参数、压低另一个参数，并让两者按不同的时程变化。可提供指数饱和、线性饱和、分段线性等曲线，也可注册版本化的自定义纯函数。
+
+**合成与边界。** 各情境与余效的目标偏移按维度相加，合成值仍限制在 ±0.35，并遵守角色自身的取值边界、信任上限和锁定维度。标量通道在时间步结束点求变化率，按字段相加并限制在 ±1.0。设步长为 `h` 小时、合成率为 `r`，当 `r≠0` 时，按 `x + (b - x) × (1 - exp(-abs(r) × h))` 更新，其中 `b` 是变化方向对应的边界。零率保持原值。实现须记录标量结算发生在角色自身规则中的哪一步，以支持相同时间步序列的回放。
+
+**结束和余效。** 个性化情境结束时，分别以结束当刻的各通道贡献乘余效比例，得到目标偏移和标量变化率的余效。两组使用该配置的半衰期指数衰减，并遵守余效清除与队列上限。个性化情境的 `end_sustained` 在 `aftereffect` 中返回 `{targets, scalars}` 两组带符号的数值。默认情境仍返回标量幅度。
+
+**快照、审计与回放。** 个性化情境在 `sustained.active` 和对应余效项内携带已解析的配置及版本。配置中包括各通道的曲线 ID、版本和序列化参数。审计启用时，起止和更新记录携带相同配置标识；自定义余效保存各通道当前值。快照和存档只记录曲线标识和参数，曲线代码由受信任的调用方在运行环境中注册。同一配置版本和曲线版本须对应相同定义。相同初始状态、配置、函数版本和输入步序列须得到相同结果。回放缺少所需版本时须明确报错。自定义函数不得读取外部时钟、随机源、网络或可变全局状态。
+
+**配置数据。** 下表给出配置及通道对象的可互换字段。所有参数值须为可序列化的有限数值或 JSON 数据。
+
+| 对象 | 字段 |
+|---|---|
+| 配置 | `id`、`version`、`targets`、`scalars`、`aftereffect_ratio`、`half_life` |
+| 每个通道 | `weight`、`curve`、`curve_version`、`params` |
+
+`targets` 与 `scalars` 按角色字段名索引，至少提供一个通道。`version` 与 `curve_version` 为正整数。`aftereffect_ratio` 在 `[0, 1]` 内，`half_life` 为正有限秒数。内建曲线可共享以下约定：`exponential` 用剂量计算 `1 − exp(−dose / seconds)`，`linear` 用经过时间计算 `min(1, elapsed / seconds)`，`piecewise` 对 `points=[[second, value], …]` 做线性插值，区间外维持端点值。分段时间点须非负且严格递增。
+
+**示例。** 可以为「持续被陪伴」登记一项较慢上升的信任靶标，以及一项前段上升、后段回落的张力靶标。若角色确有单独的警觉参数，也可声明该字段的上下界后加一条缓慢下行的标量变化率。
 
 **与事件驱动的关系**：持续状态与 §4.5 的事件输入是**并列而不互斥**的两条通路，**MUST** 通过共同的靶标-流体通路合成。持续状态本身 **MUST NOT** 写记忆痕迹、**MUST NOT** 触发创伤累积、**MUST NOT** 消耗能量——这三项仍归事件通路。
 
@@ -402,7 +427,7 @@ memory_count, expected_count, last_perceived, protective
 | `expect` | `(event_id, valence, confidence=0.5)` | 登记未来事件预期 |
 | `induce_dissonance` | `(magnitude, belief_domain="")` | 注入信念-行为冲突 |
 | `snapshot` | `(include_features=False, *, include_stages=False, include_layers=False, actor="", include_day=False, include_sustained=False) -> Dict` | 返回 §4 定义的完整状态；各开关分别追加 §4.11 的 `features`、§4.13 的 `stages` / `layers`、§4.12 的 `day_index` / `day_summaries`、§4.14 的 `sustained`；默认键集不变 |
-| `start_sustained` | `(state_id, valence, intensity=1.0, label="")` | 开始一段持续状态（§4.14，主引擎可选） |
+| `start_sustained` | `(state_id, valence, intensity=1.0, label="", *, profile_id=None, profile_version=1)` | 开始一段持续状态（§4.14，主引擎可选） |
 | `update_sustained` | `(state_id, *, valence=None, intensity=None)` | 调整持续状态的效价或强度；剂量不清零（§4.14，主引擎可选） |
 | `end_sustained` | `(state_id)` | 结束持续状态并转为残留（§4.14，主引擎可选） |
 | `sustained_state` | `() -> Dict` | 读取 `{active, aftereffects}`（§4.14，主引擎可选，不推进模拟） |
@@ -569,6 +594,7 @@ memory_count, expected_count, last_perceived, protective
 - 区间收窄 **MUST** 提升主版本号；
 - 新增可选字段 / 新增事件词汇 / 新增可选扩展配置（§4.10、§4.11、§4.12、§4.13、§4.14）**MAY** 在次版本号内引入。
 - 1.1.0 相对 1.0.0 的增量：新增 §4.12 过夜日结扩展视图与 §4.13 分层情感扩展视图、四个可选扩展入口（`sleep_to_next_day` / `day_state` / `emotion_layers` / `register_emotion`）、`day_rollover` 事件类型，并修正 `process_event` / `snapshot` 的签名描述；默认快照键集（主 30 / 未成年 19）不变。
+- 1.3.0 相对 1.2.0 的增量：§4.14 增加按情境选择的可选配置，支持逐通道版本化曲线、标量变化率和余效；默认快照键集和原持续状态行为不变。
 - 1.2.0 相对 1.1.0 的增量：新增 §4.14 持续状态扩展视图、四个可选扩展入口（`start_sustained` / `update_sustained` / `end_sustained` / `sustained_state`）、三个事件类型（`sustained_start` / `sustained_update` / `sustained_end`），并在 `snapshot` 签名中增加 `include_sustained`；默认快照键集（主 30 / 未成年 19）不变。
 
 ---

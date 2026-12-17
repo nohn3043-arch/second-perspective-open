@@ -1,6 +1,6 @@
 # Anthropomorphic Agent Engine (AAE) — Specification
 
-> **Document info**: Version 1.2.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
+> **Document info**: Version 1.3.0 (draft) | Status: Draft for evaluation | Prepared by NOHN AI TECHNOLOGY PTE. LTD.
 > **Basis**: the engine data contract (`docs/agent-standard.md`, AAES-2026-001 v1.0.0) and acceptance methodology (`docs/EVALUATION.md`); both are implementation-layer documents and are not in this public repository.
 >
 > **This specification describes the interface contract surface only**: input contract, state contract, engine entry points, audit contract, and determinism preconditions. Dynamic coefficients, tuning rationale, and source-level identifiers are confidential deliverables and are not described here — a specification answers "what must hold", not "how we tuned it".
@@ -359,18 +359,18 @@ This view **MUST NOT** alter the default contract:
 | `started_at` | float | Start timestamp |
 | `label` | string | Caller-supplied note, may be empty |
 
-`aftereffects` **MUST** be an array, and each entry **MUST** contain `state_id`, `valence`, `amplitude`, `elapsed` and `label`.
+`aftereffects` **MUST** be an array. Each default entry **MUST** contain `state_id`, `valence`, `amplitude`, `elapsed` and `label`.
 
 **Entry points** (all **MAY** be provided by the main engine only, and only when this extension is enabled):
 
 | Entry point | Signature | Requirement |
 |---|---|---|
-| `start_sustained` | `(state_id, valence, intensity=1.0, label="")` | **MUST** raise on a duplicate `state_id`, on out-of-range or non-finite arguments, or when the active count exceeds the cap |
+| `start_sustained` | `(state_id, valence, intensity=1.0, label="", *, profile_id=None, profile_version=1)` | **MUST** raise on a duplicate `state_id`, on out-of-range or non-finite arguments, or when the active count exceeds the cap |
 | `update_sustained` | `(state_id, *, valence=None, intensity=None)` | Adjust valence or intensity; `dose` and `elapsed` **MUST NOT** be reset |
 | `end_sustained` | `(state_id)` | End the state and convert it into an aftereffect; **MUST** return an object containing `state_id`, `dose`, `elapsed` and `aftereffect` |
 | `sustained_state` | `()` | Read-only `{active, aftereffects}`; **MUST NOT** advance the simulation |
 
-**Dynamics requirements** (form is fixed; coefficients are implementation-layer):
+**Default dynamics requirements** (personalized profiles follow the additional rules below):
 
 1. **Dose accumulation**: `dose` **MUST** accumulate as `intensity × dt` over real elapsed time, and **MUST** be settled before the target rebuild — otherwise this step's displacement cannot see this step's dose.
 2. **Saturation**: the displacement magnitude **MUST** saturate with dose (approximately linear for short situations, capped for long ones) and **MUST NOT** grow without bound.
@@ -378,6 +378,29 @@ This view **MUST NOT** alter the default contract:
 4. **Summed clamping**: multiple simultaneously active states **MUST** be summed per dimension and then clamped to a hard cap overall; the cap **MUST NOT** be breached merely because more states are active.
 5. **Aftereffect**: `end_sustained` **MUST** convert a fixed proportion of the actually-reached saturated magnitude into an aftereffect; aftereffects **MUST** decay exponentially over time and be cleared below a floor; a dose near zero **MUST NOT** leave a perceptible aftereffect.
 6. **Determinism**: every operation **MUST** be pure arithmetic with no randomness and no sampling; replaying the same `start / update / end / idle` sequence **MUST** yield the same trajectory.
+
+#### Optional personalization profiles
+
+This optional profile contract extends §4.14. Implementations that offer the default sustained-state contract remain conformant to that default contract.
+
+**Registration and selection.** Register profiles by `(profile_id, profile_version)`. A profile defines target-shift channels, optional scalar-rate channels, an aftereffect ratio and a half-life. The caller selects it with `start_sustained(..., *, profile_id=None, profile_version=1)`. Omit `profile_id` to retain the default formula, return values and snapshot shape. Unknown profiles, undeclared channels, invalid parameters and unregistered curves MUST be rejected. A profile ID and version MUST refer to an immutable definition. A running state retains the resolved profile. Updating valence or intensity preserves accumulated dose.
+
+**Channels and curves.** Each channel declares a signed weight, a curve ID and version, and parameters. A target channel points to an available emotion target and has a weight of at most 0.35 in magnitude. A scalar channel points to an explicitly declared field with finite bounds and has a weight of at most 1.0 per hour in magnitude. A curve receives elapsed seconds, cumulative dose, valence, intensity and its parameters, and returns a finite coefficient in `[-1, 1]`. A channel contributes its weight × curve coefficient × valence × intensity. Implementations MAY support versioned pure functions and built-in exponential, linear and piecewise-linear curves.
+
+**Combination and limits.** Sum active and residual target shifts per dimension and clamp the result to ±0.35, subject to the character's bounds and locks. Sample scalar rates at the end of each time step, sum by field and clamp to ±1.0. For signed rate `r`, step `h` in hours and current value `x`, update to `x + (b − x) × (1 − exp(−abs(r) × h))`, where `b` is the field bound in the direction of `r`. Leave the field unchanged when `r = 0`. Implementations MUST declare when scalar rates are applied relative to other character rules.
+
+**Ending and aftereffects.** On ending, freeze the actual channel contributions multiplied by the profile's aftereffect ratio. Decay outgoing target shifts and scalar rates using the profile half-life and the extension's removal threshold and queue limits. For a profiled state, `end_sustained` returns its per-channel `aftereffect = {targets, scalars}`. The default call retains its scalar amplitude.
+
+**Snapshots, audit and replay.** A profiled active record includes its resolved `profile`. A profiled residual includes `profile` and `aftereffect` maps with current signed values instead of the default scalar amplitude. Lifecycle audit carries the profile identity, version and resolved values needed for replay. Snapshot and persisted data contain curve identifiers and parameters, and the runtime registers the corresponding function. The same initial state, model versions and time-stepped input sequence MUST replay identically. A missing required curve version MUST fail explicitly. A curve MUST NOT read external time, randomness, network state or mutable global state.
+
+| Object | Fields |
+|---|---|
+| Profile | `id`, `version`, `targets`, `scalars`, `aftereffect_ratio`, `half_life` |
+| Channel | `weight`, `curve`, `curve_version`, `params` |
+
+`targets` and `scalars` are maps keyed by character field, with at least one channel in the profile. Versions are positive integers, `aftereffect_ratio` is in `[0, 1]`, and `half_life` is a finite positive number of seconds. Built-in `exponential` uses `1 − exp(−dose / seconds)`, `linear` uses `min(1, elapsed / seconds)`, and `piecewise` interpolates `points=[[second, value], …]`, holding the nearest endpoint outside the interval. Point times are nonnegative and strictly increasing.
+
+For example, sustained companionship can raise trust gradually while tension first rises and then falls, with a distinct curve for each channel.
 
 **Relation to event-driven input**: sustained states and the event input of §4.5 are **parallel and non-exclusive** pathways and **MUST** combine through the shared target–fluid pathway. A sustained state itself **MUST NOT** write memory traces, **MUST NOT** accumulate trauma and **MUST NOT** consume energy — those three remain with the event pathway.
 
@@ -402,7 +425,7 @@ A conforming implementation **MUST** expose:
 | `expect` | `(event_id, valence, confidence=0.5)` | Register anticipation of a future event |
 | `induce_dissonance` | `(magnitude, belief_domain="")` | Inject a belief-behaviour conflict |
 | `snapshot` | `(include_features=False, *, include_stages=False, include_layers=False, actor="", include_day=False, include_sustained=False) -> Dict` | Return the complete state defined in §4; each switch appends respectively `features` (§4.11), `stages` / `layers` (§4.13), `day_index` / `day_summaries` (§4.12) or `sustained` (§4.14); the default key set is unchanged |
-| `start_sustained` | `(state_id, valence, intensity=1.0, label="")` | Begin a sustained state (§4.14, main engine optional) |
+| `start_sustained` | `(state_id, valence, intensity=1.0, label="", *, profile_id=None, profile_version=1)` | Begin a sustained state (§4.14, main engine optional) |
 | `update_sustained` | `(state_id, *, valence=None, intensity=None)` | Adjust the valence or intensity of a sustained state; the dose is not reset (§4.14, main engine optional) |
 | `end_sustained` | `(state_id)` | End a sustained state and convert it into an aftereffect (§4.14, main engine optional) |
 | `sustained_state` | `() -> Dict` | Read `{active, aftereffects}` (§4.14, main engine optional, does not advance the simulation) |
@@ -568,6 +591,7 @@ The conformance baseline and the object under acceptance are **same-origin**. Th
 - Adding or removing top-level snapshot keys **MUST** bump the major version;
 - Narrowing a range **MUST** bump the major version;
 - New optional fields, new event vocabulary or new optional extension configurations (spec 4.10, 4.11, 4.12, 4.13, 4.14) **MAY** be introduced in a minor version.
+- Increments of 1.3.0 over 1.2.0: optional per-state profiles in §4.14, with versioned per-channel curves, scalar rates and per-channel aftereffects. The default snapshot key sets and sustained-state behavior are unchanged.
 - Increments of 1.2.0 over 1.1.0: the new §4.14 sustained-state extension view, four optional extension entry points (`start_sustained` / `update_sustained` / `end_sustained` / `sustained_state`), three event types (`sustained_start` / `sustained_update` / `sustained_end`), and `include_sustained` added to the `snapshot` signature; the default snapshot key sets (main 30 / minor 19) are unchanged.
 - Increments of 1.1.0 over 1.0.0: the new §4.12 daily-rollover extension view and §4.13 layered-affect extension views, four optional extension entry points (`sleep_to_next_day` / `day_state` / `emotion_layers` / `register_emotion`), the `day_rollover` event type, and corrected signature descriptions for `process_event` / `snapshot`; the default snapshot key sets (main 30 / minor 19) are unchanged.
 
